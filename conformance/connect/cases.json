@@ -12,11 +12,16 @@
         "correlation_id": "c1",
         "from": "init",
         "to": "orch",
-        "capabilities": ["evidence-trace"],
+        "capabilities": [
+          "evidence-trace"
+        ],
         "payload": {
           "objective": "Compare three supplied vendor briefs.",
           "completion_test": "Every conclusion is sourced or labeled unsupported.",
-          "required_capabilities": ["evidence-trace", "bounded-scope"]
+          "required_capabilities": [
+            "evidence-trace",
+            "bounded-scope"
+          ]
         }
       }
     },
@@ -32,7 +37,10 @@
         "to": "init",
         "payload": {
           "accepted": true,
-          "negotiated_capabilities": ["evidence-trace", "bounded-scope"]
+          "negotiated_capabilities": [
+            "evidence-trace",
+            "bounded-scope"
+          ]
         }
       }
     },
@@ -72,7 +80,10 @@
             "output_contract": "Source table with claim, source, and uncertainty.",
             "stop_condition": "Stop when every criterion is covered or marked missing."
           },
-          "evidence": ["brief-a.txt", "brief-b.txt"]
+          "evidence": [
+            "brief-a.txt",
+            "brief-b.txt"
+          ]
         }
       }
     },
@@ -88,7 +99,9 @@
         "to": "orch",
         "payload": {
           "state": "gap",
-          "gaps": ["brief-c.txt has no exit-effort statement"],
+          "gaps": [
+            "brief-c.txt has no exit-effort statement"
+          ],
           "decision_needed": "Mark exit effort missing for vendor C or supply the brief."
         }
       }
@@ -106,7 +119,9 @@
         "payload": {
           "summary": "Vendor A best fits the criteria; vendor C is missing exit-effort evidence.",
           "request_satisfied": true,
-          "unresolved_risks": ["Vendor C exit effort is unverified."]
+          "unresolved_risks": [
+            "Vendor C exit effort is unverified."
+          ]
         }
       }
     },
@@ -121,7 +136,9 @@
         "correlation_id": "c1",
         "from": "init",
         "to": "orch",
-        "payload": { "completion_test": "x" }
+        "payload": {
+          "completion_test": "x"
+        }
       }
     },
     {
@@ -157,7 +174,10 @@
         "correlation_id": "c1",
         "from": "init",
         "to": "orch",
-        "payload": { "objective": "x", "completion_test": "y" }
+        "payload": {
+          "objective": "x",
+          "completion_test": "y"
+        }
       }
     },
     {
@@ -184,7 +204,78 @@
         "message_id": "m11",
         "from": "init",
         "to": "orch",
-        "payload": { "objective": "x", "completion_test": "y" }
+        "payload": {
+          "objective": "x",
+          "completion_test": "y"
+        }
+      }
+    },
+    {
+      "name": "handoff-v01-extension-valid",
+      "expect": "valid",
+      "message": {
+        "connect_version": "agent-team-connect/v0.1",
+        "type": "handoff",
+        "message_id": "m4",
+        "correlation_id": "c1",
+        "from": "orch",
+        "to": "scout-1",
+        "payload": {
+          "role_brief": {
+            "role": "Scout",
+            "access_scope": "Supplied briefs only, read-only.",
+            "task": "Extract claims and mark missing information.",
+            "evidence": "Supplied statements from the briefs.",
+            "output_contract": "Source table with claim, source, and uncertainty.",
+            "stop_condition": "Stop when every criterion is covered or marked missing.",
+            "consumer_note": "Fictional existing consumer metadata."
+          },
+          "evidence": [
+            "brief-a.txt",
+            "brief-b.txt"
+          ]
+        }
+      }
+    },
+    {
+      "name": "handoff-v01-legacy-value-valid",
+      "expect": "valid",
+      "message": {
+        "connect_version": "agent-team-connect/v0.1",
+        "type": "handoff",
+        "message_id": "m4",
+        "correlation_id": "c1",
+        "from": "orch",
+        "to": "scout-1",
+        "payload": {
+          "role_brief": {
+            "role": "Scout",
+            "access_scope": "Supplied briefs only, read-only.",
+            "task": [],
+            "evidence": "Supplied statements from the briefs.",
+            "output_contract": "Source table with claim, source, and uncertainty.",
+            "stop_condition": "Stop when every criterion is covered or marked missing."
+          },
+          "evidence": [
+            "brief-a.txt",
+            "brief-b.txt"
+          ]
+        }
+      }
+    },
+    {
+      "name": "legacy-refusal-shape-valid",
+      "expect": "valid",
+      "message": {
+        "connect_version": "agent-team-connect/v0.1",
+        "type": "response",
+        "message_id": "m3",
+        "correlation_id": "c1",
+        "from": "orch",
+        "to": "init",
+        "payload": {
+          "accepted": false
+        }
       }
     }
   ]
