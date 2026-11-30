@@ -228,7 +228,9 @@ and stop obsolete owners before resuming work under a revised plan.
 dependents in either the old or new dependency graph. Removed inputs still
 trigger rechecks of their former consumers. Global objective, completion or
 budget changes conservatively flag every surviving assignment. This is an
-impact review queue, not automatic rejection of previously accepted work.
+impact review queue, not automatic rejection of previously accepted work. Adding or removing
+the optional fixed v0.1 role-brief marker remains visible as a record difference,
+but alone does not change scope or invalidate accepted work.
 
 ## Trace changed evidence to affected claims
 

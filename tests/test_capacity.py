@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from scripts.inspect_records import inspect_capacity
+from scripts.inspect_records import compare_plans, inspect_capacity
 from scripts.workflows import RecordError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,3 +56,12 @@ class CapacityTests(unittest.TestCase):
         row=json.loads(r.stdout)['inspection']
         self.assertTrue(row['above_declared_cap'])
         self.assertEqual(row['budget_assumption']['headroom_if_one_unit_each'],3)
+
+    def test_wire_marker_alone_is_not_a_scope_change(self):
+        p=plan(); revised=copy.deepcopy(p)
+        revised['assignments'][0]['brief']['role_brief_version']='agent-team-role-brief/v0.1'
+        result=compare_plans(p,revised)
+        self.assertTrue(result['changed'])
+        self.assertEqual(result['recheck_assignments'],[])
+        revised['assignments'][0]['brief']['task']='Develop a different output.'
+        self.assertEqual(compare_plans(p,revised)['recheck_assignments'],list('abcd'))
