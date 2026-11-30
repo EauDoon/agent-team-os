@@ -90,6 +90,82 @@ def inspect_plan(plan: object, accepted: list[str] | None = None, *, blocked: li
             'note': 'Readiness means dependency acceptance only; it does not authorize or start work.'}
 
 
+def inspect_capacity(plan: object, *, accepted=None, blocked=None, workers=None, focus=None):
+    """Unit-duration DAG what-if. Report a feasible schedule, never claim optimal makespan."""
+    readiness = inspect_plan(plan, accepted, blocked=blocked)
+    if workers is not None and (type(workers) is not int or not 1 <= workers <= 64):
+        raise RecordError('workers must be between 1 and 64')
+    assignments = {r['id']: r for r in plan['assignments']}
+    if focus is not None and focus not in assignments:
+        raise RecordError('unknown focus assignment')
+    topo = [n for layer in readiness['stages'] for n in layer]
+    deps = {n: set(r['depends_on']) for n,r in assignments.items()}
+    users = {n: set() for n in topo}
+    ancestors, descendants = {}, {}
+    for n in topo:
+        ancestors[n] = set(deps[n])
+        for p in deps[n]:
+            users[p].add(n)
+            ancestors[n].update(ancestors[p])
+    for n in reversed(topo):
+        descendants[n] = set(users[n])
+        for child in users[n]:
+            descendants[n].update(descendants[child])
+    held = set(readiness['blocked'] + readiness['blocked_dependents'])
+    active = set(topo) - held - set(readiness['accepted'])
+    starts, tails, prefix = {}, {}, {}
+    for n in topo:
+        if n not in active:
+            continue
+        best = max((starts[p] + 1 for p in deps[n] & active), default=0)
+        starts[n] = best
+        parents = sorted(p for p in deps[n] & active if starts[p] + 1 == best)
+        prefix[n] = (prefix[parents[0]] if parents else []) + [n]
+    depth = max(starts.values(), default=-1) + 1
+    for n in reversed(topo):
+        if n in active:
+            tails[n] = 1 + max((tails[c] for c in users[n] & active), default=0)
+    slack = {n: depth - starts[n] - tails[n] for n in sorted(active)}
+    path = min((v for v in prefix.values() if len(v) == depth), default=[])
+    budget_cap = readiness['max_parallel']
+    cap = workers or budget_cap or max(1, len(active))
+    def schedule(capacity):
+        waves, left = [], set(active)
+        while left:
+            choices = sorted((n for n in left if not deps[n] & left), key=lambda n: (-tails[n],n))
+            batch = choices[:capacity]
+            waves.append(batch)
+            left.difference_update(batch)
+        return waves
+    waves = schedule(cap)
+    redundant = {n: sorted(p for p in deps[n] if any(p in ancestors[other] for other in deps[n] - {p}))
+                 for n in sorted(topo)}
+    role_load = {}
+    for n in sorted(active):
+        role_load.setdefault(assignments[n]['brief']['role'], []).append(n)
+    budget = plan.get('budget')
+    focus_row = None if focus is None else {
+        'id': focus, 'prerequisites': sorted(ancestors[focus]), 'dependent_outputs': [
+            {'assignment': n, 'output': assignments[n]['output']} for n in sorted(descendants[focus])]}
+    return {'model': 'unit-wave/v1', 'scope': 'unaccepted, unheld work; no jobs started',
+            'held': sorted(held), 'remaining_in_scope': len(active),
+            'completes_all_unaccepted': not held, 'requested_workers': workers,
+            'cap_used': cap, 'declared_cap': budget_cap,
+            'above_declared_cap': budget_cap is not None and cap > budget_cap,
+            'critical_path': path, 'dependency_lower_bound': depth, 'slack_waves': slack,
+            'critical_assignments': [n for n in slack if not slack[n]],
+            'capacity_lower_bound': max(depth, (len(active)+cap-1)//cap), 'schedule': waves,
+            'idle_worker_slots': cap*len(waves)-len(active), 'role_load': role_load,
+            'capacity_scenarios': {str(c):len(schedule(c)) for c in sorted({1, cap, budget_cap or cap, min(64,2*cap)})},
+            'redundant_direct_edges': {n:v for n,v in redundant.items() if v},
+            'blocker_impact': {n: sorted(descendants[n] - set(readiness['accepted'])) for n in readiness['blocked']},
+            'focus': focus_row,
+            'budget_assumption': None if not budget else {
+                'planned_assignments': len(topo), 'work_units_after_review_reserve': budget['total_work_units']-budget['review_reserve'],
+                'headroom_if_one_unit_each': budget['total_work_units']-budget['review_reserve']-len(topo)},
+            'note': 'One wave per assignment; schedules are illustrative, not time estimates, proofs of optimality, or authorization.'}
+
+
 def compare_plans(before: object, after: object) -> dict:
     require_record('plan', before)
     require_record('plan', after)
@@ -97,6 +173,7 @@ def compare_plans(before: object, after: object) -> dict:
     new = {item['id']: item for item in after['assignments']}
     normalize = lambda values: {resource_key(value) for value in values}
     changes = []
+    scope_changed = set()
     for key in sorted(old.keys() & new.keys()):
         left, right = old[key], new[key]
         entry = {'id': key,
@@ -111,11 +188,16 @@ def compare_plans(before: object, after: object) -> dict:
             entry['output_change'] = {'before': left['output'], 'after': right['output']}
         if any(value for field, value in entry.items() if field != 'id'):
             changes.append(entry)
+            # Dispatch compares the six scope fields, not the optional marker
+            # whose only legal value is the existing v0.1. Keep the raw diff.
+            if (any(v for k, v in entry.items() if k not in {'id', 'brief_changes'})
+                    or set(entry['brief_changes']) - {'role_brief_version'}):
+                scope_changed.add(key)
     global_changes = {field: {'before': before.get(field), 'after': after.get(field)}
                       for field in sorted(before.keys() | after.keys()) if field != 'assignments'
                       and before.get(field) != after.get(field)}
     added, removed = sorted(new.keys() - old.keys()), sorted(old.keys() - new.keys())
-    seeds = set(added + removed + [item['id'] for item in changes])
+    seeds = set(added + removed) | scope_changed
     affected = downstream(old, seeds) | downstream(new, seeds)
     if global_changes:
         affected |= new.keys()
@@ -436,6 +518,12 @@ def main() -> int:
     plan.add_argument('--accepted', action='append', default=[])
     plan.add_argument('--blocked', action='append', default=[])
     plan.add_argument('--invalidate', action='append', default=[])
+    capacity = commands.add_parser('capacity', help='model routing-plan capacity without starting work')
+    capacity.add_argument('file', type=Path)
+    capacity.add_argument('--workers', type=int)
+    capacity.add_argument('--focus')
+    capacity.add_argument('--accepted', action='append', default=[])
+    capacity.add_argument('--blocked', action='append', default=[])
     comparison = commands.add_parser('compare-plans')
     comparison.add_argument('before', type=Path)
     comparison.add_argument('after', type=Path)
@@ -486,6 +574,9 @@ def main() -> int:
     try:
         if args.command == 'compare-plans':
             result = compare_plans(load_json(args.before), load_json(args.after))
+        elif args.command == 'capacity':
+            result = inspect_capacity(load_json(args.file), accepted=args.accepted, blocked=args.blocked,
+                                      workers=args.workers, focus=args.focus)
         elif args.command == 'compare-evidence':
             result = compare_evidence(load_json(args.before), load_json(args.after))
         elif args.command == 'evidence':
