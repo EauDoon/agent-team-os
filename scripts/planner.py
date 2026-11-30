@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Save and compare local capacity plans. All commands operate on planning data only."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import sys
+import tempfile
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+if __package__:
+    from .check import load_json_snapshot
+    from .planning_model import change, compare, forecast, initial_state, short_text
+    from .version import add_version_flag
+    from .workflows import RecordError
+else:
+    from check import load_json_snapshot
+    from planning_model import change, compare, forecast, initial_state, short_text
+    from version import add_version_flag
+    from workflows import RecordError
+
+
+APP_ID = 0x41545032
+FORMAT = 1
+SCHEMA = """CREATE TABLE revisions (
+    scenario TEXT NOT NULL, revision INTEGER NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL,
+    operation TEXT NOT NULL, detail TEXT NOT NULL, recorded TEXT NOT NULL, digest TEXT NOT NULL,
+    snapshot TEXT NOT NULL, PRIMARY KEY (scenario, revision))"""
+MUTATIONS = ('effort', 'workers', 'staff', 'outage', 'deadline', 'accept', 'retract',
+             'depend', 'open', 'resolve', 'restore', 'remove-outage', 'clear-deadline')
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+def digest(text):
+    return hashlib.sha256(text.encode('ascii')).hexdigest()
+
+
+def scenario_name(value):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', value):
+        raise RecordError('scenario name must use 1 to 64 ASCII letters, digits, hyphens or underscores')
+    return value
+
+
+def append(db, name, revision, args, state, detail):
+    body = encode(state)
+    checksum = digest(body)
+    db.execute('INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?)',
+               (name, revision, short_text(args.actor, 'actor'), short_text(args.reason, 'reason'),
+                args.command, encode(detail), datetime.now(timezone.utc).isoformat(), checksum, body))
+    return {'scenario': name, 'revision': revision, 'sha256': checksum}
+
+
+def initialize(args):
+    plan, source = load_json_snapshot(args.plan)
+    state = initial_state(plan, source)
+    # Build the entire database beside the target. Publish only a committed database
+    # with an exclusive hard link. Concurrent inits cannot replace each other.
+    with tempfile.TemporaryDirectory(dir=args.database.parent) as tmp:
+        stage = Path(tmp) / 'workspace.sqlite'
+        with closing(sqlite3.connect(stage)) as db, db:
+            db.execute(f'PRAGMA application_id={APP_ID}')
+            db.execute(f'PRAGMA user_version={FORMAT}')
+            db.execute(SCHEMA)
+            receipt = append(db, args.scenario, 1, args, state, {'source_sha256': source})
+        try:
+            os.link(stage, args.database)
+        except FileExistsError:
+            raise RecordError('workspace target already exists') from None
+    return receipt
+
+
+@contextmanager
+def transaction(path, write):
+    if path.is_symlink() or not path.is_file():
+        raise RecordError('workspace must be an existing regular local database')
+    uri = path.resolve().as_uri() + ('?mode=rw' if write else '?mode=ro')
+    with closing(sqlite3.connect(uri, uri=True, isolation_level=None, timeout=5)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+        if (db.execute('PRAGMA application_id').fetchone()[0] != APP_ID or
+                db.execute('PRAGMA user_version').fetchone()[0] != FORMAT):
+            raise RecordError('unrecognized planning workspace format')
+        yield db
+        db.commit()
+
+
+def load(db, name, revision=None):
+    scenario_name(name)
+    query = 'SELECT revision, snapshot, digest FROM revisions WHERE scenario=?'
+    params = (name,)
+    if revision is not None:
+        query += ' AND revision=?'
+        params += (revision,)
+    row = db.execute(query + ' ORDER BY revision DESC LIMIT 1', params).fetchone()
+    if not row:
+        raise RecordError('unknown scenario or revision')
+    if digest(row['snapshot']) != row['digest']:
+        raise RecordError('stored snapshot checksum mismatch')
+    return row['revision'], json.loads(row['snapshot'])
+
+
+def run(args):
+    scenario_name(args.scenario)
+    if args.command == 'init':
+        return initialize(args)
+    with transaction(args.database, args.command in (*MUTATIONS, 'fork')) as db:
+        if args.command == 'list':
+            rows = db.execute('SELECT scenario, MAX(revision) AS revision FROM revisions '
+                              'GROUP BY scenario ORDER BY scenario')
+            return {'scenarios': [dict(row) for row in rows]}
+        name = args.scenario
+        revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command == 'show':
+            return {'scenario': name, 'revision': revision, 'source_sha256': state['source_sha256'],
+                    'plan': state['plan'], 'forecast': forecast(state)}
+        if args.command == 'history':
+            if not 1 <= args.limit <= 250:
+                raise RecordError('history limit must be between 1 and 250')
+            rows = db.execute('SELECT revision, actor, reason, operation, detail, recorded, digest '
+                              'FROM revisions WHERE scenario=? AND revision<=? '
+                              'ORDER BY revision DESC LIMIT ?', (name, revision, args.limit))
+            return {'scenario': name, 'events': [{**dict(row), 'detail': json.loads(row['detail'])}
+                                                 for row in rows]}
+        if args.command == 'fork':
+            target = scenario_name(args.target)
+            if db.execute('SELECT 1 FROM revisions WHERE scenario=? LIMIT 1', (target,)).fetchone():
+                raise RecordError('target scenario already exists')
+            return append(db, target, 1, args, state, {'from_scenario': name, 'from_revision': revision})
+        if args.command == 'compare':
+            other_revision, other = load(db, args.other, args.other_revision)
+            return {'before': [name, revision], 'after': [args.other, other_revision],
+                    **compare(forecast(state), forecast(other))}
+        if args.expect != revision:
+            raise RecordError('stale revision; inspect the latest scenario and retry')
+        detail = {key: value for key, value in vars(args).items() if key not in
+                  {'database', 'scenario', 'command', 'expect', 'actor', 'reason'}}
+        original_accepted = set(state['accepted'])
+        before = encode(state)
+        if args.command == 'restore':
+            _, state = load(db, name, args.from_revision)
+        else:
+            change(state, args)
+        if encode(state) == before:
+            raise RecordError('operation leaves the scenario unchanged')
+        detail['acceptance_removed'] = sorted(original_accepted - set(state['accepted']))
+        return append(db, name, revision + 1, args, state, detail)
+
+
+def parser():
+    result = argparse.ArgumentParser(description=__doc__)
+    add_version_flag(result)
+    result.add_argument('database', type=Path, help='local planning database in an existing directory')
+    result.add_argument('--scenario', default='baseline', help='scenario name (default: baseline)')
+    commands = result.add_subparsers(dest='command', required=True)
+    names = {
+        'init': 'import a validated routing plan into a new workspace',
+        'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
+        'history': 'inspect operator decisions, most recent first',
+        'fork': 'copy an exact revision into a new scenario',
+        'compare': 'compare staffing assumptions and assignment forecasts',
+        'workers': 'set total parallel workers within the routing budget',
+        'staff': 'limit available workers for a named role',
+        'effort': 'set worker-waves required by an assignment',
+        'outage': 'remove all capacity for a role for an inclusive range of waves',
+        'remove-outage': 'remove a previously recorded outage window',
+        'clear-deadline': 'remove the due wave from an assignment',
+        'deadline': 'set a due wave for an assignment', 'accept': 'record acceptance of a ready output',
+        'retract': 'invalidate an accepted output and its downstream acceptances',
+        'depend': 'replace one assignment’s direct prerequisites and recheck affected acceptances',
+        'open': 'open an owned exception and hold affected work', 'resolve': 'record an exception resolution',
+        'restore': 'restore an earlier revision as a new auditable decision',
+    }
+    sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
+    sub['init'].add_argument('plan', type=Path)
+    for key in (*MUTATIONS, 'init', 'fork'):
+        sub[key].add_argument('--actor', required=True, help='operator recording the decision')
+        sub[key].add_argument('--reason', required=True, help='reason for the decision')
+    for key in MUTATIONS:
+        sub[key].add_argument('--expect', type=int, required=True, help='expected current scenario revision')
+    for key in ('show', 'history', 'compare', 'fork'):
+        sub[key].add_argument('--revision', type=int, required=key == 'fork', help='source scenario revision')
+    sub['history'].add_argument('--limit', type=int, default=50)
+    sub['fork'].add_argument('target')
+    sub['compare'].add_argument('other')
+    sub['compare'].add_argument('--other-revision', type=int)
+    sub['restore'].add_argument('from_revision', type=int)
+    for key in ('staff', 'outage', 'remove-outage'):
+        sub[key].add_argument('role')
+    for key in ('effort', 'deadline', 'accept', 'retract', 'depend', 'open', 'clear-deadline'):
+        sub[key].add_argument('assignment')
+    for key in ('workers', 'staff'):
+        sub[key].add_argument('count', type=int)
+    sub['effort'].add_argument('waves', type=int)
+    sub['deadline'].add_argument('wave', type=int)
+    for key in ('outage', 'remove-outage'):
+        sub[key].add_argument('first', type=int)
+        sub[key].add_argument('last', type=int)
+    sub['depend'].add_argument('--on', action='append', default=[], help='direct prerequisite (repeatable)')
+    for key in ('open', 'resolve'):
+        sub[key].add_argument('key')
+    sub['open'].add_argument('--owner', required=True)
+    return result
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        output = run(args)
+    except RecordError as error:
+        print(json.dumps({'ok': False, **error.details()}))
+        return 1
+    except (ValueError, OSError, sqlite3.Error, KeyError, TypeError, RecursionError):
+        print(json.dumps({'ok': False, 'reason': 'workspace or input is invalid, busy, or unreadable'}))
+        return 1
+    print(json.dumps({'ok': True, **output}, ensure_ascii=True, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

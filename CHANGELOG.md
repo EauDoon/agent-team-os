@@ -6,11 +6,21 @@ package version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Wire and schema versions such as `agent-team-connect/v0.2` are versioned
 separately and pinned in `schemas/VERSIONS.md`.
 
-Only v0.1.1, v0.5.0 and versions from 0.6.0 on are tagged and published as
-GitHub Releases. The dates of the other entries are those of the commit that
-set `VERSION`; those versions were never tagged or published.
+GitHub Releases record published artifacts. A version in this source changelog
+identifies the package built from that revision.
 
 ## [Unreleased]
+
+## [2.0.0] - 2026-11-30
+
+### Durable planning workspace
+
+- Import reviewed routing plans and retain their source digest, snapshots and operator decisions in a local SQLite workspace.
+- Forecast multi-wave effort against shared workers, role limits, temporary outages and assignment deadlines.
+- Fork named scenarios at a historical revision and compare individual assignment schedules, dependencies and availability.
+- Record accepted outputs, retract downstream acceptances, revise prerequisites and track owned exceptions through resolution.
+- Restore an earlier snapshot, inspect decision history and reject stale concurrent edits. See the [migration guide](docs/planning-workspace.md#migration-and-verification).
+
 
 ### Added
 
