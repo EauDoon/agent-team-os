@@ -1,0 +1,78 @@
+# Durable capacity planning
+
+A routing plan identifies each assignment, its role, output and prerequisites. The planning workspace saves the operator's assumptions, acceptance checkpoints and exceptions alongside that contract. Open it on a local disk with Python 3.11 or later and its standard `sqlite3` module. All inputs and decisions are local planning data.
+
+## Start with an existing plan
+
+Run these commands from a checkout or extracted package. Use a location you control for the database. An existing file is never replaced on initialization.
+
+```sh
+python3 scripts/planner.py team.sqlite init templates/routing-plan.json --actor operator --reason "Import reviewed routing plan"
+python3 scripts/planner.py team.sqlite show
+python3 scripts/planner.py team.sqlite effort build 3 --expect 1 --actor operator --reason "Allow three waves for the implementation"
+python3 scripts/planner.py team.sqlite deadline review 4 --expect 2 --actor operator --reason "Review is due at the end of wave four"
+python3 scripts/planner.py team.sqlite fork delayed --revision 3 --actor operator --reason "Model maker availability"
+python3 scripts/planner.py team.sqlite --scenario delayed outage Maker 3 4 --expect 1 --actor operator --reason "Maker unavailable during waves three and four"
+python3 scripts/planner.py team.sqlite compare delayed
+```
+
+The baseline places requirements in wave 1, build in waves 2–4 and review in wave 5. The alternative pauses build after wave 2, resumes in waves 5–6 and moves review to wave 7. Both miss the declared review deadline. The report gives their individual finish waves and lateness, the changed assumption and the two-wave delivery difference.
+
+The source plan and its SHA-256 are stored at import. Each subsequent invocation reopens the workspace independently. `--scenario NAME` selects a scenario before the command. The initial name is `baseline`. Use `list` to find every head. `show --revision N` replays a historical forecast and exposes the saved plan, accepted outputs and assumptions. Read commands return one consistent snapshot even while another process records a change.
+
+## Capacity assumptions
+
+Each assignment uses one worker of its role for its declared effort (default one wave, maximum 64). Wave numbers start at one. An assignment uses only prerequisites completed before its wave. Source budgets bound total parallel staffing. Plans without a declared cap start with one worker and allow up to 64. Work units in a routing budget still mean role attempts. Elapsed planning waves and role attempts have different units.
+
+| Decision | Command arguments |
+| --- | --- |
+| Set total staffing | `workers COUNT` |
+| Limit concurrent workers for one role | `staff ROLE COUNT` |
+| Estimate an assignment | `effort ID WAVES` |
+| Record or remove a whole-role outage | `outage ROLE FIRST LAST`, `remove-outage ROLE FIRST LAST` |
+| Set or remove an assignment deadline | `deadline ID WAVE`, `clear-deadline ID` |
+
+Role pools share the total worker limit. A zero-slot role makes its unfinished assignments and dependents unforecastable. Outages pause ongoing work for the inclusive interval. Available work resumes before new assignments. Ties go to the earliest due wave, longest remaining dependency chain by effort, then assignment ID. Forecasts are deterministic feasible schedules. Real elapsed time and optimal schedules require evidence outside this model.
+
+`scheduled_finish` covers the schedulable portion. Read `complete_forecast`, `unforecastable_deadlines` and assignment status alongside it. Accepted work is treated as complete before wave one. Its actual completion time is unknown. The CLI makes no historical on-time claim about it. With a partial forecast, a shorter finish can mean that more work is on hold.
+
+## Changes, exceptions and recovery
+
+Every edit requires `--actor NAME --reason TEXT --expect REVISION`. The expected revision guards against stale writes across processes. A rejected edit leaves the current revision intact. Read the latest decision before retrying. Actor and owner labels are supplied by operators. Keep the workspace in trusted local storage with appropriate filesystem access.
+
+| Operator decision | Behavior |
+| --- | --- |
+| `accept ID` | Record acceptance only after all prerequisites are accepted and every applicable exception is closed. |
+| `retract ID` | Remove the acceptance and every acceptance that relied on it. |
+| `depend ID --on ID --on ID` | Replace direct prerequisites. Omit all `--on` values to clear them. The original routing checks reject unknown assignments, cycles and resource conflicts. Changes invalidate affected accepted outputs. |
+| `open ID KEY --owner OWNER` | Open an exception for an unfinished assignment. The forecast lists its owner, rationale and all affected work. Retract an accepted output before placing a hold. |
+| `resolve KEY` | Record who resolved the exception and why. Other open exceptions continue to hold their affected work. |
+| `fork NAME --revision N` | Start a separate scenario at a known revision. Its first event records the source scenario and revision. Include actor and reason. |
+| `compare OTHER` | Compare worker assumptions, exceptions, deadlines, direct dependencies, schedule segments and completion. Use `--revision N --other-revision M` to pin both sides. |
+| `history --revision N --limit COUNT` | Read decisions at or before a revision, including actor, reason, UTC time, changed inputs, removed acceptances and snapshot digest. |
+| `restore N` | Make the selected earlier snapshot the new head in the current scenario. Later historical events remain available. |
+
+The SQLite transaction records an edit and its history together. Initialization publishes a committed database through an exclusive local hard link. Database snapshots carry a SHA-256 for accidental corruption detection. A user with direct write access to the database can alter its contents and its hashes. Keep the file on local storage with transactional SQLite locking and hard-link support. For an offline backup, close all planner processes before copying the database. A lost database cannot be reconstructed from the original routing plan alone.
+
+## Migration and verification
+
+Existing routing plans retain `agent-team-plan/v0.1`. Import each selected plan once with `init`. A transient capacity inspection has no saved acceptance state. Record any confirmed acceptances dependency-first and re-enter staffing assumptions. Existing inspection, authoring and wire-validation commands continue to read their original formats. The planning database has its own format revision independent of the package and wire versions.
+
+The acceptance suite in the source checkout is `python3 -m unittest discover -s tests -p test_planner.py -v`. It covers imports, weighted forecasts, role limits and outages, deadlines, scenario branching and comparison, dependency edits, acceptance invalidation, concurrent writers, exception resolution, restart and restoration. The package uses the same `scripts/planner.py` entry point as the checkout.
+
+
+### Acceptance ledger
+
+| Workflow | Observable acceptance case |
+| --- | --- |
+| Durable import | Remove the original JSON and reopen revision one from another process. Its source digest matches the imported bytes. |
+| Assignment effort | A three-wave maker assignment occupies three worker-waves before its reviewer can begin. |
+| Role staffing | A shared one-slot maker pool serializes two independent maker assignments. Zero slots identifies unforecastable descendants. |
+| Temporary outage | A two-wave outage splits an in-progress assignment into two segments. Removing the window restores its original finish. |
+| Deadline review | A late assignment, an on-time assignment and a held assignment with unknown finish produce distinct reports. |
+| Scenario branching | Fork an earlier head and change its staff. The original retains its own revision and assumptions. |
+| Scenario comparison | Compare two pinned revisions and see both timing shifts and prerequisite changes with identical timing. |
+| Acceptance checkpoints | Reject premature acceptance and retract affected descendants while retaining an unrelated accepted output. |
+| Exception management | Open two owned exceptions against one assignment. Resolve the first and verify the second still holds downstream work. |
+| Dependency revision | Reject a cycle. Apply a valid new prerequisite, invalidate affected acceptances and retain the source plan file. |
+| Recovery and history | Restore a previous snapshot and inspect the intervening decisions. Two competing edits against one revision yield one committed decision. |
