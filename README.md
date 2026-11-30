@@ -354,3 +354,7 @@ Agent Team is an independent community project.
 ## License
 
 Released under the MIT License. See [`LICENSE`](LICENSE).
+For a read-only staffing what-if, run
+`python3 scripts/inspect_records.py capacity templates/routing-plan.json --workers 2 --focus build`.
+The [capacity model](docs/record-inspection.md#model-capacity-without-dispatching-work)
+compares feasible schedules, dependency slack, blocker impact, and declared budget.

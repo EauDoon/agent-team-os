@@ -298,3 +298,20 @@ severity, disposition or evidence under a stable ID. The comparison lists
 changed report-level fields, reports closure readiness for each snapshot and
 rejects ambiguous duplicate finding IDs. A removed finding still needs review.
 Successful comparison means both snapshots could be compared.
+
+## Model capacity without dispatching work
+
+Run `python3 scripts/inspect_records.py capacity templates/routing-plan.json --workers 2 --focus build`.
+Repeat `--accepted ID` and `--blocked ID` to model a checkpoint, using the normal
+plan validator. Accepted dependencies are satisfied; a held assignment and all
+its dependents are excluded, never silently counted as completed.
+
+The report gives one deterministic critical path and all zero-slack assignments,
+per-assignment slack, a lower bound, a feasible worker-limited schedule, idle
+worker slots, and a small worker-count sensitivity table. It also identifies
+redundant direct edges, the downstream impact of each held task, workload by
+role, and the upstream prerequisites and dependent deliverables of a selected
+assignment. Budget headroom assumes one unit per original assignment after the
+review reserve. Specifying more workers than the declared cap only models a
+counterfactual and is flagged. Work is modeled in equal waves, not hours;
+different durations, human availability and exhausted retry budgets are unknown.
