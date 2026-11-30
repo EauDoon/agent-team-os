@@ -351,3 +351,153 @@ class PlannerCLI(unittest.TestCase):
         self.observe(2, 5, [{'id': 'spec', 'spent': 2, 'remaining': 0, 'completed_wave': 4}])
         self.assertEqual(self.call('show')['forecast']['assignments']['spec']['finish'], 4)
         self.observe(3, 5, [{'id': 'spec', 'spent': 2, 'remaining': 0, 'completed_wave': 3}], amend=True, ok=False)
+
+    def handoff(self, first, last, name='handoff.json', *, db=None, ok=True):
+        return self.call('handoff', '--from-revision', first, '--revision', last,
+                         '--output', self.root / name, db=db, ok=ok)
+
+    def review(self, path, expected, *args, ok=True):
+        result = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'review_handoff.py'),
+                                 str(path), '--sha256', expected, *map(str, args)],
+                                cwd=self.root, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0 if ok else 1, (result.stdout, result.stderr))
+        return json.loads(result.stdout)
+
+    def test_completion_interval_proves_lateness_but_not_the_exact_amount(self):
+        self.edit(1, 'deadline', 'spec', 2)
+        self.observe(2, 3, [{'id': 'spec', 'spent': 2, 'remaining': 1}])
+        self.observe(3, 5, [{'id': 'spec', 'spent': 2, 'remaining': 0}])
+        result = self.call('show')['forecast']
+        row = result['assignments']['spec']
+        self.assertEqual((row['late_by'], row['late_by_min'], row['late_by_max']), (None, 2, 3))
+        self.assertIn('spec', result['late'])
+        self.assertNotIn('spec', result['unverified_completion_deadlines'])
+        receipt = self.handoff(3, 4)
+        reviewed = self.review(self.root / 'handoff.json', receipt['sha256'], '--revision', 4)
+        self.assertIn((2, 3), [(r['late_by_min'], r['late_by_max']) for r in reviewed['forecast']['tasks']])
+
+    def test_handoff_is_private_range_pinned_and_byte_deterministic(self):
+        source = json.loads(self.source)
+        for item in source['assignments']:
+            item['id'] = 'SECRET_id_' + item['id']
+            item['depends_on'] = ['SECRET_id_' + key for key in item['depends_on']]
+            item['brief']['task'] = 'SECRET_private_instructions'
+            item['brief']['role'] = 'SECRET_role_' + item['brief']['role']
+            item['output'] = 'SECRET_output_' + item['id']
+        source['objective'] = 'SECRET_objective'
+        self.input.write_text(json.dumps(source), encoding='utf-8')
+        db = self.root / 'SECRET_workspace.sqlite'
+        actor = ('--actor', 'SECRET_actor', '--reason', 'SECRET_rationale')
+        self.call('init', self.input, *actor, db=db)
+        self.call('open', 'SECRET_id_spec', 'SECRET_exception', '--owner', 'SECRET_owner',
+                  '--expect', 1, *actor, db=db)
+        first = self.handoff(1, 2, db=db)
+        path = self.root / 'handoff.json'
+        raw = path.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), first['sha256'])
+        self.assertNotIn(b'SECRET_', raw)
+        private = self.call('handoff-map', '--revision', 2, db=db)
+        self.assertEqual(private['tasks'][0], {'task': 1, 'assignment': 'SECRET_id_build'})
+        self.assertIn({'role': 1, 'label': 'SECRET_role_Analyst'}, private['roles'])
+        self.call('fork', 'SECRET_sibling', '--revision', 2, *actor, db=db)
+        self.call('resolve', 'SECRET_exception', '--expect', 2, *actor, db=db)
+        again = self.handoff(1, 2, 'again.json', db=db)
+        self.assertEqual(raw, (self.root / 'again.json').read_bytes())
+        self.assertEqual(first, again)
+        self.assertEqual([r['decision'] for r in self.review(path, first['sha256'])['timeline']], ['init', 'open'])
+
+    def test_detached_review_replays_amendments_acceptance_and_compares_evidence(self):
+        self.edit(1, 'accept', 'spec')
+        self.observe(2, 2, [{'id': 'build', 'spent': 1, 'remaining': 3}])
+        self.observe(3, 2, [{'id': 'build', 'spent': 2, 'remaining': 1}], amend=True)
+        self.observe(4, 3, [{'id': 'build', 'spent': 3, 'remaining': 0, 'completed_wave': 3}])
+        self.edit(5, 'accept', 'build')
+        receipt = self.handoff(2, 6)
+        self.db.unlink()
+        self.input.unlink()
+        p = self.root / 'handoff.json'
+        sequence = self.review(p, receipt['sha256'])['timeline']
+        self.assertEqual([r['decision'] for r in sequence], ['accept', 'observe', 'amend', 'observe', 'accept'])
+        comparison = self.review(p, receipt['sha256'], '--compare', 3, 4)
+        self.assertEqual(comparison['totals']['observed_worker_waves'], {'before': 1, 'after': 2})
+        self.assertEqual(comparison['tasks'][0]['task'], 1)
+        step = self.review(p, receipt['sha256'], '--revision', 5)['forecast']
+        self.assertEqual(step['tasks'][0]['status'], 'awaiting_acceptance')
+        self.review(p, receipt['sha256'], '--revision', 1, ok=False)
+        self.assertFalse(self.db.exists())
+
+    def test_handoff_gates_exact_bytes_shape_relationships_and_digest(self):
+        self.handoff(1, 1)
+        p = self.root / 'handoff.json'
+        good = p.read_bytes()
+        original = json.loads(good)
+        def reject(mutator):
+            packet = copy.deepcopy(original)
+            mutator(packet['frames'][0])
+            raw = json.dumps(packet).encode('utf-8')
+            p.write_bytes(raw)
+            self.review(p, hashlib.sha256(raw).hexdigest(), ok=False)
+        self.review(p, '0' * 64, ok=False)
+        reject(lambda frame: frame.update(decision='run text'))
+        reject(lambda frame: frame.update(secret='unexpected'))
+        reject(lambda frame: frame.update(forecast_sha256='0' * 64))
+        reject(lambda frame: frame['inputs']['tasks'][0].update(role=True))
+        reject(lambda frame: frame['inputs']['tasks'][0].update(depends_on=[1]))
+        reject(lambda frame: frame['inputs']['tasks'][0].update(accepted=True))
+        malformed = b'{"format":"x","format":"y"}'
+        p.write_bytes(malformed)
+        self.review(p, hashlib.sha256(malformed).hexdigest(), ok=False)
+        p.write_bytes(good + b' ')
+        self.review(p, hashlib.sha256(good).hexdigest(), ok=False)
+
+    def test_handoff_ranges_and_exclusive_output_preserve_the_source(self):
+        for revision in range(1, 18):
+            self.edit(revision, 'effort', 'spec', 1 + revision)
+        snapshot = self.db.read_bytes()
+        self.handoff(2, 17)
+        self.handoff(2, 17, ok=False)
+        self.handoff(1, 17, 'too-many.json', ok=False)
+        self.handoff(2, 19, 'missing.json', ok=False)
+        self.handoff(4, 3, 'reversed.json', ok=False)
+        self.handoff(1, 1, self.db.name, ok=False)
+        self.assertEqual(snapshot, self.db.read_bytes())
+        for name in ('too-many.json', 'missing.json', 'reversed.json'):
+            self.assertFalse((self.root / name).exists())
+
+    def test_corrupt_in_range_blocks_export_but_verified_prior_range_is_available(self):
+        self.edit(1, 'effort', 'spec', 2)
+        self.edit(2, 'effort', 'spec', 3)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE revisions SET snapshot='{}' WHERE revision=2")
+        self.handoff(1, 3, 'unverified.json', ok=False)
+        self.assertFalse((self.root / 'unverified.json').exists())
+        receipt = self.handoff(1, 1)
+        self.assertEqual(self.review(self.root / 'handoff.json', receipt['sha256'])['timeline'][0]['revision'], 1)
+
+    def test_exporters_competing_for_one_path_create_one_complete_packet(self):
+        target = self.root / 'shared.json'
+        cmd = [sys.executable, str(CLI), str(self.db), 'handoff', '--from-revision', '1',
+               '--revision', '1', '--output', str(target)]
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda _: subprocess.run(cmd, capture_output=True, text=True, timeout=20),
+                                    range(2)))
+        self.assertEqual(sorted(r.returncode for r in results), [0, 1])
+        receipt = json.loads(next(r.stdout for r in results if not r.returncode))
+        self.assertEqual(len(self.review(target, receipt['sha256'])['timeline']), 1)
+
+    def test_reviewer_rejects_impossible_completion_even_for_rehashed_evidence(self):
+        self.observe(1, 3, [{'id': 'spec', 'spent': 2, 'remaining': 0}])
+        self.edit(2, 'accept', 'spec')
+        self.handoff(3, 3)
+        path = self.root / 'handoff.json'
+        original = json.loads(path.read_text(encoding='utf-8'))
+        for mutation in ('early_finish', 'early_acceptance'):
+            packet = copy.deepcopy(original)
+            row = next(t for t in packet['frames'][0]['inputs']['tasks'] if t['observed'])
+            if mutation == 'early_finish':
+                row['observed']['earliest_completion'] = 1
+            else:
+                row['accepted_wave'] = 1
+            raw = json.dumps(packet).encode('utf-8')
+            path.write_bytes(raw)
+            self.review(path, hashlib.sha256(raw).hexdigest(), ok=False)

@@ -40,7 +40,7 @@ python3 scripts/planner.py team.sqlite accept build --expect 6 --actor operator 
 python3 scripts/planner.py team.sqlite show
 ```
 
-Before acceptance, the build is `awaiting_acceptance`, its finish is wave five, and the reviewer has no forecast start. After acceptance at wave six, the reviewer can start at wave seven. If only the report date is known, omit `completed_wave`. The planner preserves the upper bound in `completed_by_wave`. A report after a deadline leaves historical lateness unknown unless the operator records an exact finish. A completion report on or before the deadline establishes an on-time result.
+Before acceptance, the build is `awaiting_acceptance`, its finish is wave five, and the reviewer has no forecast start. After acceptance at wave six, the reviewer can start at wave seven. If only the report date is known, omit `completed_wave`. The planner preserves the upper bound in `completed_by_wave`. A report after a deadline may leave historical lateness unknown. When the entire feasible completion interval is past due, the planner reports the minimum and maximum delay. A completion report on or before the deadline establishes an on-time result.
 
 ## Multiple assignments, corrections and rework
 
