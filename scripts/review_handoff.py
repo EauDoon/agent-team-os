@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Replay a pinned, bounded planning evidence file without a database."""
+
+import argparse
+from functools import lru_cache
+import hashlib
+import hmac
+import json
+from pathlib import Path
+import re
+
+if __package__:
+    from .check import ROOT, load_json, parse_json_bytes, read_json_bytes
+    from .inspect_records import inspect_plan
+    from .planning_model import MAX_CALENDAR_WAVE, forecast
+    from .version import add_version_flag
+    from .workflows import RecordError
+else:
+    from check import ROOT, load_json, parse_json_bytes, read_json_bytes
+    from inspect_records import inspect_plan
+    from planning_model import MAX_CALENDAR_WAVE, forecast
+    from version import add_version_flag
+    from workflows import RecordError
+
+
+FORMAT = 'agent-team-planning-handoff/v1'
+MAX_FRAMES = 16
+DECISIONS = frozenset('init fork effort workers staff outage remove-outage deadline clear-deadline '
+                      'accept retract depend open resolve restore observe amend'.split())
+OBSERVED = ('through_wave', 'spent', 'remaining', 'baseline_effort', 'earliest_completion',
+            'completed_by_wave', 'completed_wave', 'needs_recheck')
+SUMMARY = ('through_wave', 'scheduled_finish', 'complete_forecast', 'observed_worker_waves',
+           'remaining_worker_waves')
+ROW = ('status', 'segments', 'finish', 'remaining_effort', 'expected_variance', 'accepted_wave',
+       'late_by', 'late_by_min', 'late_by_max')
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(',', ':'))
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def demand(valid):
+    if not valid:
+        raise RecordError('invalid portable planning evidence')
+
+
+def fields(value, keys):
+    demand(isinstance(value, dict) and set(value) == set(keys))
+
+
+def integer(value, lo, hi):
+    demand(type(value) is int and lo <= value <= hi)
+    return value
+
+
+def optional(value, lo, hi):
+    return None if value is None else integer(value, lo, hi)
+
+
+def result_view(report):
+    return {**{key: report[key] for key in SUMMARY},
+            'tasks': [{key: row[key] for key in ROW} for _, row in sorted(report['assignments'].items())]}
+
+
+def ordered_tasks_roles(state):
+    tasks = sorted(state['plan']['assignments'], key=lambda item: item['id'])
+    roles = sorted({task['brief']['role'] for task in tasks})
+    return tasks, roles
+
+
+def alias_map(state):
+    tasks, roles = ordered_tasks_roles(state)
+    return {'tasks': [{'task': i, 'assignment': task['id']} for i, task in enumerate(tasks, 1)],
+            'roles': [{'role': i, 'label': role} for i, role in enumerate(roles, 1)]}
+
+
+def project(state):
+    tasks, roles = ordered_tasks_roles(state)
+    ids = {task['id']: i for i, task in enumerate(tasks, 1)}
+    role_ids = {name: i for i, name in enumerate(roles, 1)}
+    holds = [row['assignment'] for row in state['exceptions'].values() if row['status'] == 'open']
+    inputs = {'through_wave': state.get('through_wave', 0), 'workers': int(state['workers']),
+              'roles': [{'cap': state['role_caps'].get(role), 'outages': state['outages'].get(role, [])}
+                        for role in roles], 'tasks': []}
+    for task in tasks:
+        key = task['id']
+        observation = state.get('observations', {}).get(key)
+        inputs['tasks'].append({
+            'role': role_ids[task['brief']['role']], 'depends_on': sorted(ids[parent] for parent in task['depends_on']),
+            'effort': state['efforts'].get(key, 1), 'due': state['deadlines'].get(key),
+            'accepted': key in state['accepted'], 'accepted_wave': state.get('accepted_wave', {}).get(key),
+            'open_exceptions': holds.count(key),
+            'observed': None if observation is None else {k: observation[k] for k in OBSERVED}})
+    return inputs
+
+
+@lru_cache(maxsize=1)
+def local_brief():
+    # Only reviewed local template structure enters the synthetic routing plan.
+    return load_json(ROOT / 'templates/routing-plan.json')['assignments'][0]['brief']
+
+
+def checked_observation(row, cutoff, accepted):
+    if row is None:
+        return
+    fields(row, OBSERVED)
+    end = integer(row['through_wave'], 1, cutoff)
+    spent = integer(row['spent'], 0, end)
+    remaining = integer(row['remaining'], 0, 64)
+    integer(row['baseline_effort'], 1, 64)
+    demand(type(row['needs_recheck']) is bool)
+    demand(not accepted or (remaining == 0 and not row['needs_recheck']))
+    if remaining == 0:
+        demand(spent > 0)
+        first = integer(row['earliest_completion'], spent, end)
+        last = integer(row['completed_by_wave'], first, end)
+        optional(row['completed_wave'], first, last)
+    else:
+        demand(all(row[k] is None for k in ('earliest_completion', 'completed_by_wave', 'completed_wave')))
+
+
+def replay(inputs):
+    fields(inputs, ('through_wave', 'workers', 'roles', 'tasks'))
+    cutoff = integer(inputs['through_wave'], 0, MAX_CALENDAR_WAVE)
+    workers = integer(inputs['workers'], 1, 64)
+    roles, tasks = inputs['roles'], inputs['tasks']
+    demand(isinstance(tasks, list) and 1 <= len(tasks) <= 64)
+    demand(isinstance(roles, list) and 1 <= len(roles) <= len(tasks))
+    plan = {'plan_version': 'agent-team-plan/v0.1', 'objective': 'Local forecast replay',
+            'completion_test': 'Review forecast evidence', 'route': 'team',
+            'delegation_reason': 'Model dependencies', 'assignments': []}
+    state = {'plan': plan, 'workers': workers, 'role_caps': {}, 'outages': {}, 'deadlines': {},
+             'efforts': {}, 'accepted': [], 'exceptions': {}, 'observations': {},
+             'through_wave': cutoff, 'accepted_wave': {}}
+    count_outages = 0
+    for i, role in enumerate(roles, 1):
+        fields(role, ('cap', 'outages'))
+        name = f'R{i:02d}'
+        cap = optional(role['cap'], 0, 64)
+        if cap is not None:
+            state['role_caps'][name] = cap
+        windows = role['outages']
+        demand(isinstance(windows, list))
+        count_outages += len(windows)
+        demand(count_outages <= 64)
+        previous = 0
+        for span in windows:
+            demand(isinstance(span, list) and len(span) == 2)
+            first = integer(span[0], previous + 1, MAX_CALENDAR_WAVE)
+            previous = integer(span[1], first, min(MAX_CALENDAR_WAVE, first + 4095))
+        state['outages'][name] = windows
+    role_use = set()
+    for i, task in enumerate(tasks, 1):
+        fields(task, ('role', 'depends_on', 'effort', 'due', 'accepted', 'accepted_wave', 'open_exceptions', 'observed'))
+        key = f'T{i:02d}'
+        role = integer(task['role'], 1, len(roles))
+        role_use.add(role)
+        parents = task['depends_on']
+        demand(isinstance(parents, list) and len(parents) < len(tasks))
+        for parent in parents:
+            integer(parent, 1, len(tasks))
+        demand(i not in parents and parents == sorted(set(parents)))
+        plan['assignments'].append({'id': key, 'output': key, 'write_resources': [],
+                                    'depends_on': [f'T{parent:02d}' for parent in parents],
+                                    'brief': {**local_brief(), 'role': f'R{role:02d}'}})
+        state['efforts'][key] = integer(task['effort'], 1, 64)
+        due = optional(task['due'], 1, MAX_CALENDAR_WAVE)
+        if due is not None:
+            state['deadlines'][key] = due
+        accepted = task['accepted']
+        demand(type(accepted) is bool)
+        if accepted:
+            state['accepted'].append(key)
+        wave = optional(task['accepted_wave'], 1, cutoff)
+        if wave is not None:
+            demand(accepted)
+            state['accepted_wave'][key] = wave
+        holds = integer(task['open_exceptions'], 0, 256 - len(state['exceptions']))
+        demand(not (holds and accepted))
+        for number in range(holds):
+            state['exceptions'][f'{key}-{number}'] = {'assignment': key, 'status': 'open'}
+        observation = task['observed']
+        checked_observation(observation, cutoff, accepted)
+        if observation is not None:
+            if accepted:
+                demand(wave is not None and wave >= observation['through_wave'])
+            state['observations'][key] = observation
+    demand(len(role_use) == len(roles))
+    inspect_plan(plan, state['accepted'])
+    for task in plan['assignments']:
+        key = task['id']
+        observation = state['observations'].get(key)
+        if observation and not observation['needs_recheck']:
+            demand(all(parent in state['accepted'] for parent in task['depends_on']))
+        if key in state['accepted_wave']:
+            demand(all(state['accepted_wave'].get(parent, 0) <= state['accepted_wave'][key]
+                       for parent in task['depends_on']))
+    return result_view(forecast(state))
+
+
+def verify_document(document):
+    fields(document, ('format', 'frames'))
+    demand(document['format'] == FORMAT)
+    frames = document['frames']
+    demand(isinstance(frames, list) and 1 <= len(frames) <= MAX_FRAMES)
+    verified = {}
+    roles = None
+    first = None
+    for index, frame in enumerate(frames):
+        fields(frame, ('revision', 'decision', 'inputs', 'forecast_sha256'))
+        rev = integer(frame['revision'], 1, 2**63 - 1)
+        if first is None:
+            first = rev
+        demand(rev == first + index)
+        demand(isinstance(frame['decision'], str) and frame['decision'] in DECISIONS)
+        expected = frame['forecast_sha256']
+        demand(isinstance(expected, str) and re.fullmatch('[0-9a-f]{64}', expected))
+        report = replay(frame['inputs'])
+        grouping = [task['role'] for task in frame['inputs']['tasks']]
+        demand(roles is None or roles == grouping)
+        roles = grouping
+        demand(hmac.compare_digest(sha(canonical(report).encode('ascii')), expected))
+        verified[rev] = {**frame, 'forecast': report}
+    return verified
+
+
+def read_review(path, expected):
+    demand(isinstance(expected, str) and re.fullmatch('[0-9a-f]{64}', expected))
+    raw = read_json_bytes(path)
+    if not hmac.compare_digest(sha(raw), expected):
+        raise RecordError('handoff bytes differ from the supplied SHA-256')
+    return verify_document(parse_json_bytes(raw))
+
+
+def compare_frames(before, after):
+    def changes(old, new):
+        return {key: {'before': old[key], 'after': new[key]} for key in old if old[key] != new[key]}
+    tasks = []
+    for i, (left, right) in enumerate(zip(before['inputs']['tasks'], after['inputs']['tasks']), 1):
+        inputs = changes(left, right)
+        outputs = changes(before['forecast']['tasks'][i-1], after['forecast']['tasks'][i-1])
+        if inputs or outputs:
+            tasks.append({'task': i, 'inputs': inputs, 'forecast': outputs})
+    assumptions = changes({k: v for k, v in before['inputs'].items() if k != 'tasks'},
+                          {k: v for k, v in after['inputs'].items() if k != 'tasks'})
+    return {'before': before['revision'], 'after': after['revision'], 'tasks': tasks,
+            'assumptions': assumptions, 'totals': changes({k: before['forecast'][k] for k in SUMMARY},
+                                                        {k: after['forecast'][k] for k in SUMMARY})}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_version_flag(parser)
+    parser.add_argument('file', type=Path)
+    parser.add_argument('--sha256', required=True, help='expected exact file digest from the operator')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--revision', type=int)
+    group.add_argument('--compare', type=int, nargs=2, metavar=('BEFORE', 'AFTER'))
+    args = parser.parse_args()
+    try:
+        frames = read_review(args.file, args.sha256)
+        if args.compare is not None:
+            left, right = args.compare
+            demand(left in frames and right in frames)
+            result = compare_frames(frames[left], frames[right])
+        elif args.revision is not None:
+            demand(args.revision in frames)
+            result = frames[args.revision]
+        else:
+            result = {'timeline': [{'revision': rev, 'decision': frame['decision'],
+                                    **{k: frame['forecast'][k] for k in SUMMARY}} for rev, frame in frames.items()]}
+        print(json.dumps({'ok': True, 'sha256': args.sha256, **result}, sort_keys=True, ensure_ascii=True))
+        return 0
+    except (RecordError, ValueError, OSError, TypeError, KeyError, RecursionError):
+        print(json.dumps({'ok': False, 'reason': 'handoff, digest or requested revisions failed verification'}))
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -10,7 +10,7 @@ from scripts.version import package_version
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIS = ('check', 'author', 'inspect_records', 'evaluate', 'packet', 'validate', 'package', 'verify_package',
-        'install_skill', 'planner')
+        'install_skill', 'planner', 'review_handoff')
 
 
 class VersionTests(unittest.TestCase):

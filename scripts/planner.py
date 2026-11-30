@@ -14,12 +14,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 if __package__:
-    from .check import load_json_snapshot
+    from .author import write_new_text
+    from .check import MAX_BYTES, load_json_snapshot
+    from . import review_handoff
     from .planning_model import change, compare, forecast, initial_state, observe, short_text
     from .version import add_version_flag
     from .workflows import RecordError
 else:
-    from check import load_json_snapshot
+    from author import write_new_text
+    from check import MAX_BYTES, load_json_snapshot
+    import review_handoff
     from planning_model import change, compare, forecast, initial_state, observe, short_text
     from version import add_version_flag
     from workflows import RecordError
@@ -110,17 +114,49 @@ def load(db, name, revision=None):
     return row['revision'], json.loads(row['snapshot'])
 
 
+def handoff(db, args):
+    first, last = args.from_revision, args.revision
+    if not 1 <= first <= last < 2**63 or last - first >= review_handoff.MAX_FRAMES:
+        raise RecordError('select 1 to 16 contiguous positive revisions')
+    rows = db.execute('SELECT revision, operation, snapshot, digest FROM revisions '
+                      'WHERE scenario=? AND revision BETWEEN ? AND ? ORDER BY revision',
+                      (args.scenario, first, last))
+    frames = []
+    for row in rows:
+        if digest(row['snapshot']) != row['digest']:
+            raise RecordError('stored snapshot checksum mismatch')
+        state = json.loads(row['snapshot'])
+        expected = review_handoff.result_view(forecast(state))
+        frames.append({'revision': row['revision'], 'decision': row['operation'],
+                       'inputs': review_handoff.project(state),
+                       'forecast_sha256': digest(encode(expected))})
+    if len(frames) != last - first + 1:
+        raise RecordError('selected scenario or revision range is incomplete')
+    document = {'format': review_handoff.FORMAT, 'frames': frames}
+    content = encode(document) + '\n'
+    if len(content) > MAX_BYTES:
+        raise RecordError('handoff exceeds 1 MiB; select a shorter revision range')
+    # Recompute each forecast from the public fields before creating any file.
+    review_handoff.verify_document(document)
+    write_new_text(args.output, content)
+    return {'from_revision': first, 'revision': last, 'frames': len(frames), 'sha256': digest(content)}
+
+
 def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
         return initialize(args)
     with transaction(args.database, args.command in (*MUTATIONS, 'fork')) as db:
+        if args.command == 'handoff':
+            return handoff(db, args)
         if args.command == 'list':
             rows = db.execute('SELECT scenario, MAX(revision) AS revision FROM revisions '
                               'GROUP BY scenario ORDER BY scenario')
             return {'scenarios': [dict(row) for row in rows]}
         name = args.scenario
         revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command == 'handoff-map':
+            return {'scenario': name, 'revision': revision, **review_handoff.alias_map(state)}
         if args.command == 'show':
             return {'scenario': name, 'revision': revision, 'source_sha256': state['source_sha256'],
                     'plan': state['plan'], 'forecast': forecast(state)}
@@ -172,6 +208,8 @@ def parser():
     result.add_argument('--scenario', default='baseline', help='scenario name (default: baseline)')
     commands = result.add_subparsers(dest='command', required=True)
     names = {
+        'handoff-map': 'look up task and role aliases privately in the local workspace',
+        'handoff': 'export portable forecast evidence for a pinned range of scenario revisions',
         'init': 'import a validated routing plan into a new workspace',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
@@ -192,6 +230,10 @@ def parser():
         'restore': 'restore an earlier revision as a new auditable decision',
     }
     sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
+    sub['handoff-map'].add_argument('--revision', type=int, required=True)
+    sub['handoff'].add_argument('--from-revision', type=int, required=True)
+    sub['handoff'].add_argument('--revision', type=int, required=True, help='inclusive final revision')
+    sub['handoff'].add_argument('--output', type=Path, required=True, help='new local evidence file')
     sub['init'].add_argument('plan', type=Path)
     for key in ('observe', 'amend'):
         sub[key].add_argument('record', type=Path)
