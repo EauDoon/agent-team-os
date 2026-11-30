@@ -11,6 +11,13 @@ identifies the package built from that revision.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-30
+
+- Record cumulative effort and remaining estimates across assignments in one operator checkpoint. Forecast only outstanding effort against fixed-calendar outages and deadlines.
+- Review completed work before accepting it, distinguish observed completion bounds from confirmed dates, amend an observation and preserve variance against the original estimate.
+- Require fresh estimates after dependency rework, reject duplicate acceptance, and recover a readable historical scenario when the head checksum fails. The [observed-work guide](docs/observed-work.md) explains the transactional database upgrade.
+
+
 ## [2.0.0] - 2026-11-30
 
 ### Durable planning workspace
