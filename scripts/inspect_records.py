@@ -173,6 +173,7 @@ def compare_plans(before: object, after: object) -> dict:
     new = {item['id']: item for item in after['assignments']}
     normalize = lambda values: {resource_key(value) for value in values}
     changes = []
+    scope_changed = set()
     for key in sorted(old.keys() & new.keys()):
         left, right = old[key], new[key]
         entry = {'id': key,
@@ -187,11 +188,16 @@ def compare_plans(before: object, after: object) -> dict:
             entry['output_change'] = {'before': left['output'], 'after': right['output']}
         if any(value for field, value in entry.items() if field != 'id'):
             changes.append(entry)
+            # Dispatch compares the six scope fields, not the optional marker
+            # whose only legal value is the existing v0.1. Keep the raw diff.
+            if (any(v for k, v in entry.items() if k not in {'id', 'brief_changes'})
+                    or set(entry['brief_changes']) - {'role_brief_version'}):
+                scope_changed.add(key)
     global_changes = {field: {'before': before.get(field), 'after': after.get(field)}
                       for field in sorted(before.keys() | after.keys()) if field != 'assignments'
                       and before.get(field) != after.get(field)}
     added, removed = sorted(new.keys() - old.keys()), sorted(old.keys() - new.keys())
-    seeds = set(added + removed + [item['id'] for item in changes])
+    seeds = set(added + removed) | scope_changed
     affected = downstream(old, seeds) | downstream(new, seeds)
     if global_changes:
         affected |= new.keys()

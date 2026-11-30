@@ -18,6 +18,11 @@ Open [the architecture map](docs/architecture.html) from a checkout or extracted
 
 For an audit handoff, run `python3 scripts/inspect_records.py audit templates/audit-closure.json --require-ready`. The [inspection guide](docs/record-inspection.md#inspect-audit-remediation-and-stale-closure) explains the owner workload, significant-risk queue and two-snapshot comparison.
 
+For a read-only staffing what-if, run
+`python3 scripts/inspect_records.py capacity templates/routing-plan.json --workers 2 --focus build`.
+The [capacity model](docs/record-inspection.md#model-capacity-without-dispatching-work)
+compares feasible schedules, dependency slack, blocker impact, and declared budget.
+
 ## What the skill ships
 
 - **Role brief schema:** `schemas/role-brief.schema.json` defines the six-field contract that every delegated role must receive. The `role` field is a free-form string, so any host taxonomy is acceptable; the schema enforces presence, length, and structure, not vocabulary.
@@ -354,7 +359,3 @@ Agent Team is an independent community project.
 ## License
 
 Released under the MIT License. See [`LICENSE`](LICENSE).
-For a read-only staffing what-if, run
-`python3 scripts/inspect_records.py capacity templates/routing-plan.json --workers 2 --focus build`.
-The [capacity model](docs/record-inspection.md#model-capacity-without-dispatching-work)
-compares feasible schedules, dependency slack, blocker impact, and declared budget.
