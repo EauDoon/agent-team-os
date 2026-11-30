@@ -11,6 +11,13 @@ identifies the package built from that revision.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-11-30
+
+- Export a pinned range of one planning scenario as portable numeric evidence. A reviewer can recompute every forecast and compare revisions offline with the retained file digest. The operator can resolve task and role numbers through the private local lookup.
+- Classify a bounded completion as certainly late when its earliest possible finish misses the deadline. Report the minimum and maximum delay and retain uncertainty about its exact value.
+- The [planning handoff guide](docs/planning-handoff.md) documents the disclosure boundary, compatibility and independent verification procedure.
+
+
 ## [2.1.0] - 2026-11-30
 
 - Record cumulative effort and remaining estimates across assignments in one operator checkpoint. Forecast only outstanding effort against fixed-calendar outages and deadlines.

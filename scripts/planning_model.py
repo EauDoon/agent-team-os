@@ -298,28 +298,30 @@ def forecast(state):
                       'waiting_for_acceptance' if key in waiting_dependents else
                       'unstaffed' if key in unstaffed else 'scheduled')
         due = state['deadlines'].get(key)
-        late_by = max(0, end - due) if end is not None and due is not None else None
-        if (late_by is None and due is not None and observation and key not in rechecks and
-                observation['completed_by_wave'] is not None and observation['completed_by_wave'] <= due):
-            late_by = 0
+        low = high = end
+        if end is None and observation and key not in rechecks:
+            low, high = observation['earliest_completion'], observation['completed_by_wave']
+        minimum = max(0, low - due) if low is not None and due is not None else None
+        maximum = max(0, high - due) if high is not None and due is not None else None
+        late_by = minimum if minimum == maximum else None
         rows[key] = dict(status=state_name, role=roles[key], effort=durations[key], segments=spans,
                          depends_on=sorted(dependencies[key]), observed=observation,
                          remaining_effort=None if key in rechecks else 0 if key in accepted else outstanding[key],
                          expected_variance=(observation['spent'] + observation['remaining'] -
                                             observation['baseline_effort']) if observation and key not in rechecks else None,
                          accepted_wave=state.get('accepted_wave', {}).get(key),
-                         finish=end, deadline=due, late_by=late_by)
+                         finish=end, deadline=due, late_by=late_by, late_by_min=minimum, late_by_max=maximum)
     return {
         'model': 'preemptible-role-waves/v2', 'workers': state['workers'], 'assignments': rows,
         'scheduled_finish': wave, 'complete_forecast': not unavailable, 'through_wave': cutoff,
         'observed_worker_waves': sum(row['spent'] for row in observations.values()),
         'remaining_worker_waves': None if rechecks else sum(row['remaining_effort'] for row in rows.values()),
         'unestimated_assignments': sorted(rechecks),
-        'late': sorted(key for key, row in rows.items() if row['late_by']),
+        'late': sorted(key for key, row in rows.items() if row['late_by_min']),
         'unforecastable_deadlines': sorted(key for key in unavailable & state['deadlines'].keys()
                                          if key not in waiting and rows[key]['finish'] is None),
         'unverified_completion_deadlines': sorted(key for key in (waiting | accepted) & state['deadlines'].keys()
-                                                if rows[key]['late_by'] is None),
+                                                if rows[key]['late_by'] is None and not rows[key]['late_by_min']),
         'role_caps': state['role_caps'], 'outages': state['outages'], 'exceptions': state['exceptions'],
         'exception_impact': {key: sorted(downstream(items, {row['assignment']}))
                              for key, row in state['exceptions'].items() if row['status'] == 'open'},
