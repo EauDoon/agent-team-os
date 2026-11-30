@@ -65,3 +65,5 @@ When the bounds pass and the forecast misses, the checker enumerates legal worke
 The modeling references are MiniZinc's cumulative resource constraint and OR-Tools' definitions of feasible, infeasible and unknown. This implementation uses Python's standard library. The test oracle takes a different route: it assigns combinations of calendar slots to each task and checks overlaps and predecessor finishes directly. Run `python3 -m unittest discover -s tests -p test_deadline_check.py -v` in a source checkout. [MiniZinc scheduling constraints](https://docs.minizinc.dev/en/stable/lib-globals-scheduling.html#cumulative) · [OR-Tools solution statuses](https://developers.google.com/optimization/cp/cp_solver)
 
 Existing format-1 and format-2 workspaces require no migration for this read-only command. Use `--revision N` to reproduce a decision from the same saved inputs after the scenario changes.
+
+If the decision is to postpone one target while keeping every other due date fixed, run the [deadline extension study](deadline-extension.md) on the same saved revision.

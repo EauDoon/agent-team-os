@@ -1,0 +1,67 @@
+{
+  "plan_version": "agent-team-plan/v0.1",
+  "objective": "Study one deadline change for a synthetic package review.",
+  "completion_test": "Record a checked schedule for the three due outputs or document the unresolved interval.",
+  "route": "team",
+  "delegation_reason": "Model independent work and a review prerequisite.",
+  "assignments": [
+    {
+      "id": "approval",
+      "output": "approval-note",
+      "depends_on": [],
+      "write_resources": [],
+      "brief": {
+        "role": "Coordinator",
+        "access_scope": "Use supplied synthetic inputs in the planning example.",
+        "task": "Record approval of the fictional package checklist.",
+        "evidence": "The fictional checklist and recorded dependency outputs.",
+        "output_contract": "Return the approval-note for operator review.",
+        "stop_condition": "Stop after recording the exercise result or a missing input."
+      }
+    },
+    {
+      "id": "build",
+      "output": "materials",
+      "depends_on": [],
+      "write_resources": [],
+      "brief": {
+        "role": "Maker",
+        "access_scope": "Use supplied synthetic inputs in the planning example.",
+        "task": "Assemble the fictional release materials.",
+        "evidence": "The fictional checklist and recorded dependency outputs.",
+        "output_contract": "Return the materials for operator review.",
+        "stop_condition": "Stop after recording the exercise result or a missing input."
+      }
+    },
+    {
+      "id": "criteria",
+      "output": "criteria-note",
+      "depends_on": [],
+      "write_resources": [],
+      "brief": {
+        "role": "Analyst",
+        "access_scope": "Use supplied synthetic inputs in the planning example.",
+        "task": "Write the acceptance criteria for this study.",
+        "evidence": "The fictional checklist and recorded dependency outputs.",
+        "output_contract": "Return the criteria-note for operator review.",
+        "stop_condition": "Stop after recording the exercise result or a missing input."
+      }
+    },
+    {
+      "id": "review",
+      "output": "review-note",
+      "depends_on": [
+        "criteria"
+      ],
+      "write_resources": [],
+      "brief": {
+        "role": "Reviewer",
+        "access_scope": "Use supplied synthetic inputs in the planning example.",
+        "task": "Review the criteria against the fictional package checklist.",
+        "evidence": "The fictional checklist and recorded dependency outputs.",
+        "output_contract": "Return the review-note for operator review.",
+        "stop_condition": "Stop after recording the exercise result or a missing input."
+      }
+    }
+  ]
+}
