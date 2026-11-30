@@ -17,6 +17,7 @@ if __package__:
     from .author import write_new_text
     from .check import MAX_BYTES, load_json_snapshot
     from . import review_handoff
+    from .deadline_check import deadline_check
     from .planning_model import change, compare, forecast, initial_state, observe, short_text
     from .version import add_version_flag
     from .workflows import RecordError
@@ -24,6 +25,7 @@ else:
     from author import write_new_text
     from check import MAX_BYTES, load_json_snapshot
     import review_handoff
+    from deadline_check import deadline_check
     from planning_model import change, compare, forecast, initial_state, observe, short_text
     from version import add_version_flag
     from workflows import RecordError
@@ -155,6 +157,8 @@ def run(args):
             return {'scenarios': [dict(row) for row in rows]}
         name = args.scenario
         revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command == 'deadline-check':
+            return {'scenario': name, 'revision': revision, **deadline_check(state, args.role_slot)}
         if args.command == 'handoff-map':
             return {'scenario': name, 'revision': revision, **review_handoff.alias_map(state)}
         if args.command == 'show':
@@ -208,6 +212,7 @@ def parser():
     result.add_argument('--scenario', default='baseline', help='scenario name (default: baseline)')
     commands = result.add_subparsers(dest='command', required=True)
     names = {
+        'deadline-check': 'test deadline feasibility and a one-role-slot staffing counterfactual',
         'handoff-map': 'look up task and role aliases privately in the local workspace',
         'handoff': 'export portable forecast evidence for a pinned range of scenario revisions',
         'init': 'import a validated routing plan into a new workspace',
@@ -230,6 +235,8 @@ def parser():
         'restore': 'restore an earlier revision as a new auditable decision',
     }
     sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
+    sub['deadline-check'].add_argument('--revision', type=int, help='pin a saved scenario revision')
+    sub['deadline-check'].add_argument('--role-slot', help='increase this role cap by one within current staffing')
     sub['handoff-map'].add_argument('--revision', type=int, required=True)
     sub['handoff'].add_argument('--from-revision', type=int, required=True)
     sub['handoff'].add_argument('--revision', type=int, required=True, help='inclusive final revision')
