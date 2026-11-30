@@ -15,24 +15,26 @@ from pathlib import Path
 
 if __package__:
     from .check import load_json_snapshot
-    from .planning_model import change, compare, forecast, initial_state, short_text
+    from .planning_model import change, compare, forecast, initial_state, observe, short_text
     from .version import add_version_flag
     from .workflows import RecordError
 else:
     from check import load_json_snapshot
-    from planning_model import change, compare, forecast, initial_state, short_text
+    from planning_model import change, compare, forecast, initial_state, observe, short_text
     from version import add_version_flag
     from workflows import RecordError
 
 
 APP_ID = 0x41545032
-FORMAT = 1
+LEGACY_FORMAT = 1
+OBSERVATION_FORMAT = 2
 SCHEMA = """CREATE TABLE revisions (
     scenario TEXT NOT NULL, revision INTEGER NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL,
     operation TEXT NOT NULL, detail TEXT NOT NULL, recorded TEXT NOT NULL, digest TEXT NOT NULL,
     snapshot TEXT NOT NULL, PRIMARY KEY (scenario, revision))"""
 MUTATIONS = ('effort', 'workers', 'staff', 'outage', 'deadline', 'accept', 'retract',
-             'depend', 'open', 'resolve', 'restore', 'remove-outage', 'clear-deadline')
+             'depend', 'open', 'resolve', 'restore', 'remove-outage', 'clear-deadline',
+             'observe', 'amend')
 
 
 def encode(value):
@@ -67,7 +69,7 @@ def initialize(args):
         stage = Path(tmp) / 'workspace.sqlite'
         with closing(sqlite3.connect(stage)) as db, db:
             db.execute(f'PRAGMA application_id={APP_ID}')
-            db.execute(f'PRAGMA user_version={FORMAT}')
+            db.execute(f'PRAGMA user_version={LEGACY_FORMAT}')
             db.execute(SCHEMA)
             receipt = append(db, args.scenario, 1, args, state, {'source_sha256': source})
         try:
@@ -87,7 +89,7 @@ def transaction(path, write):
         db.execute('PRAGMA trusted_schema=OFF')
         db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         if (db.execute('PRAGMA application_id').fetchone()[0] != APP_ID or
-                db.execute('PRAGMA user_version').fetchone()[0] != FORMAT):
+                db.execute('PRAGMA user_version').fetchone()[0] not in (LEGACY_FORMAT, OBSERVATION_FORMAT)):
             raise RecordError('unrecognized planning workspace format')
         yield db
         db.commit()
@@ -142,13 +144,21 @@ def run(args):
         if args.expect != revision:
             raise RecordError('stale revision; inspect the latest scenario and retry')
         detail = {key: value for key, value in vars(args).items() if key not in
-                  {'database', 'scenario', 'command', 'expect', 'actor', 'reason'}}
+                  {'database', 'scenario', 'command', 'expect', 'actor', 'reason', 'record'}}
         original_accepted = set(state['accepted'])
         before = encode(state)
         if args.command == 'restore':
             _, state = load(db, name, args.from_revision)
+        elif args.command in ('observe', 'amend'):
+            record, source_digest = load_json_snapshot(args.record)
+            detail.update(observe(state, record, amend=args.command == 'amend'))
+            detail['source_sha256'] = source_digest
+            # A 2.0 reader must reject this workspace rather than ignore recorded work.
+            db.execute(f'PRAGMA user_version={OBSERVATION_FORMAT}')
         else:
             change(state, args)
+            for key in original_accepted - set(state['accepted']):
+                state.get('accepted_wave', {}).pop(key, None)
         if encode(state) == before:
             raise RecordError('operation leaves the scenario unchanged')
         detail['acceptance_removed'] = sorted(original_accepted - set(state['accepted']))
@@ -165,6 +175,8 @@ def parser():
         'init': 'import a validated routing plan into a new workspace',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
+        'observe': 'record dated cumulative effort and remaining estimates',
+        'amend': 'correct the selected assignments’ latest observations at their original wave',
         'fork': 'copy an exact revision into a new scenario',
         'compare': 'compare staffing assumptions and assignment forecasts',
         'workers': 'set total parallel workers within the routing budget',
@@ -181,6 +193,8 @@ def parser():
     }
     sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
     sub['init'].add_argument('plan', type=Path)
+    for key in ('observe', 'amend'):
+        sub[key].add_argument('record', type=Path)
     for key in (*MUTATIONS, 'init', 'fork'):
         sub[key].add_argument('--actor', required=True, help='operator recording the decision')
         sub[key].add_argument('--reason', required=True, help='reason for the decision')
