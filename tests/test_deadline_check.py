@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from scripts.deadline_check import deadline_check
+from scripts.deadline_extension import deadline_extension
 from scripts.planning_model import initial_state
 
 
@@ -240,3 +241,180 @@ class DeadlineTests(unittest.TestCase):
                             simultaneous = [r for key, r, _ in tasks if wave in actual[key]]
                             self.assertLessEqual(len(simultaneous), state['workers'])
                             self.assertLessEqual(simultaneous.count(role), caps.get(role, state['workers']))
+
+    def test_minimum_extension_protects_peers_and_refutes_greedy_date(self):
+        tasks = [('A', 'Maker', []), ('B', 'Maker', []), ('P', 'Maker', []), ('C', 'Maker', ['P'])]
+        self.start(tasks)
+        for cmd in [('effort', 'B', 2), ('deadline', 'A', 1), ('deadline', 'B', 6), ('deadline', 'C', 2)]:
+            self.edit(*cmd)
+        original_bytes = self.db.read_bytes()
+        result = self.call('deadline-extension', 'C', '--latest', 6, '--revision', self.rev)
+        self.assertEqual(result['original_reference']['C']['forecast_finish'], 5)
+        self.assertEqual((result['status'], result['checked_offer']['due_wave'],
+                          result['checked_offer']['additional_waves']), ('minimum_extension', 3, 1))
+        self.assertEqual(result['earliest_not_ruled_out'], 3)
+        self.assertEqual(result['ruled_out']['through_wave'], 2)
+        self.assertEqual(result['protected_deadlines'], {'A': 1, 'B': 6})
+        finish = result['checked_offer']['witness']['due_finishes']
+        self.assertEqual((finish['A'], finish['C']), (1, 3))
+        self.assertLessEqual(finish['B'], 6)
+        self.assertEqual(self.db.read_bytes(), original_bytes)
+        work = {key: 2 if key == 'B' else 1 for key, _, _ in tasks}
+        for date in (2, 3):
+            choice = placement_oracle(tasks, work, {'A': 1, 'B': 6, 'C': date}, 1, {}, {})
+            self.assertEqual(choice is not None, date == 3)
+
+    def test_peer_failure_versus_window_limit_and_outage_boundary(self):
+        self.start([('A', 'Maker', []), ('P', 'Maker', []), ('C', 'Review', ['P'])])
+        for cmd in [('deadline', 'A', 1), ('deadline', 'C', 2), ('outage', 'Review', 3, 3)]:
+            self.edit(*cmd)
+        before = self.rev
+        limited = self.call('deadline-extension', 'C', '--latest', 3)
+        self.assertEqual(limited['status'], 'no_feasible_date_in_window')
+        self.assertEqual(limited['ruled_out']['through_wave'], 3)
+        just_fits = self.call('deadline-extension', 'C', '--latest', 4)
+        self.assertEqual(just_fits['checked_offer']['witness']['segments']['C'], [[4, 4]])
+        self.edit('effort', 'A', 2)
+        invalid_peer = self.call('deadline-extension', 'C', '--latest', 1000)
+        self.assertEqual(invalid_peer['status'], 'protected_deadlines_infeasible')
+        self.assertEqual(invalid_peer['peer_certificate']['task'], 'A')
+        self.assertIsNone(invalid_peer['checked_offer'])
+        self.assertEqual(self.call('deadline-extension', 'C', '--latest', 4, '--revision', before), just_fits)
+
+    def test_unproved_minimum_returns_only_checked_upper_or_no_offer(self):
+        # B's distant peer deadline keeps exact search outside the supported horizon.
+        # B1-2,P3,C4 is valid; P1,C2,B3-4 is also valid but the model cannot certify its minimum here.
+        tasks = [('P', 'Role', []), ('C', 'Role', ['P']), ('B', 'Role', [])]
+        self.start(tasks)
+        for cmd in [('effort', 'B', 2), ('deadline', 'C', 1), ('deadline', 'B', 40)]:
+            self.edit(*cmd)
+        upper = self.call('deadline-extension', 'C', '--latest', 5)
+        self.assertEqual(upper['status'], 'feasible_upper_bound')
+        self.assertEqual((upper['earliest_not_ruled_out'], upper['checked_offer']['due_wave']), (2, 4))
+        self.assertEqual(upper['checked_offer']['source'], 'original_forecast_rechecked')
+        self.assertEqual(upper['limiting_reason'], 'inconclusive_schedule_checks')
+        self.assertTrue(any(p.get('reason') == 'search_scope_limit' for p in upper['date_checks']))
+        unresolved = self.call('deadline-extension', 'C', '--latest', 2)
+        self.assertEqual(unresolved['status'], 'unknown')
+        self.assertIsNone(unresolved['checked_offer'])
+        self.assertEqual(unresolved['ruled_out']['through_wave'], 1)
+
+    def test_source_deadline_may_stand_even_when_current_greedy_order_misses(self):
+        self.start([('B', 'Role', []), ('P', 'Role', []), ('C', 'Role', ['P'])])
+        for cmd in [('effort', 'B', 2), ('deadline', 'C', 2), ('deadline', 'B', 4)]:
+            self.edit(*cmd)
+        result = self.call('deadline-extension', 'C', '--latest', 6)
+        self.assertEqual(result['original_reference']['C']['forecast_finish'], 4)
+        self.assertEqual(result['status'], 'original_date_feasible')
+        self.assertEqual(result['checked_offer']['additional_waves'], 0)
+        self.assertEqual(len(result['date_checks']), 1)
+
+    def test_observed_cutoff_and_blockers_do_not_turn_into_new_dates(self):
+        self.start([('A', 'Maker', []), ('C', 'Maker', ['A'])])
+        self.edit('deadline', 'A', 1)
+        self.edit('deadline', 'C', 2)
+        path = self.root / 'work.json'
+        path.write_text(json.dumps({'through_wave': 100, 'assignments': [
+            {'id': 'A', 'spent': 1, 'remaining': 0, 'completed_wave': 1}]}))
+        self.edit('observe', path)
+        self.call('deadline-extension', 'A', '--latest', 101, ok=False)
+        gated = self.call('deadline-extension', 'C', '--latest', 101)
+        self.assertEqual((gated['status'], gated['gates']), ('unknown', {'A': 'awaiting_acceptance'}))
+        self.edit('accept', 'A')
+        proof = self.call('deadline-extension', 'C', '--latest', 100000)
+        self.assertEqual((proof['status'], proof['checked_offer']['due_wave']), ('minimum_extension', 101))
+        self.assertEqual(proof['ruled_out']['through_wave'], 100)
+        self.assertEqual(proof['protected_deadlines'], {})
+        self.assertEqual(proof['checked_offer']['witness']['segments'], {'C': [[101, 101]]})
+        self.call('deadline-extension', 'not-in-plan', '--latest', 3, ok=False)
+        self.call('deadline-extension', 'C', '--latest', 1, ok=False)
+        self.call('deadline-extension', 'C', '--latest', 2**53, ok=False)
+        self.call('deadline-extension', 'C', '--latest', 1000, '--revision', 2**63, ok=False)
+
+    def test_peer_check_keeps_target_as_required_ancestor(self):
+        self.start([('T', 'Author', []), ('peer', 'Review', ['T'])])
+        self.edit('deadline', 'T', 1)
+        self.edit('deadline', 'peer', 2)
+        self.edit('effort', 'T', 2)
+        result = self.call('deadline-extension', 'T', '--latest', 10)
+        self.assertEqual(result['status'], 'protected_deadlines_infeasible')
+        self.assertEqual(result['peer_certificate'], {'kind': 'dependency_length', 'task': 'peer',
+                                                     'due': 2, 'earliest_ignoring_capacity': 3})
+
+    def test_oracle_minimum_matches_single_target_and_protects_each_peer(self):
+        rng = random.Random(907261)
+        for case in range(96):
+            tasks = []
+            for i in range(rng.randint(2, 4)):
+                tasks.append((str(i), rng.choice(('A', 'B')), [p[0] for p in tasks if rng.randrange(5) == 0]))
+            work = {k: rng.randint(1, 2) for k, _, _ in tasks}
+            due = {k: rng.randint(1, 5) for k, _, _ in tasks}
+            target = rng.choice(tasks)[0]
+            original = due[target]
+            latest = max(original, rng.randint(3, 7))
+            state = initial_state(routing_plan(tasks), '')
+            state.update(efforts=work, deadlines=due, workers=rng.randint(1, 2),
+                         role_caps={'A': rng.randint(0, 2)}, outages={'B': [[2, 2]]} if case % 4 == 0 else {})
+            args = (state['workers'], state['role_caps'], state['outages'])
+            proof = deadline_extension(state, target, latest)
+            feasible = [d for d in range(original, latest + 1)
+                        if placement_oracle(tasks, work, {**due, target: d}, *args)]
+            if not feasible:
+                self.assertIn(proof['status'], ('no_feasible_date_in_window', 'protected_deadlines_infeasible'), case)
+                self.assertIsNone(proof['checked_offer'])
+                continue
+            earliest = min(feasible)
+            expected = 'original_date_feasible' if earliest == original else 'minimum_extension'
+            self.assertEqual((proof['status'], proof['checked_offer']['due_wave']), (expected, earliest), case)
+            if earliest > original:
+                self.assertEqual(proof['ruled_out']['through_wave'], earliest - 1, case)
+            finishes = proof['checked_offer']['witness']['due_finishes']
+            for k, d in due.items():
+                self.assertLessEqual(finishes[k], earliest if k == target else d, case)
+            self.assertEqual(state['deadlines'][target], original)
+
+    def test_verified_peer_witness_can_bound_unresolved_target_minimum(self):
+        self.start([('P', 'Role', []), ('C', 'Role', ['P']), ('D', 'Role', ['C']),
+                    ('E', 'Role', ['D']), ('F', 'Role', ['E']), ('X', 'Role', []), ('Q', 'Role', ['X'])])
+        for task, due in [('X', 1), ('C', 2), ('Q', 8), ('F', 40)]:
+            self.edit('deadline', task, due)
+        proof = self.call('deadline-extension', 'X', '--latest', 8)
+        self.assertEqual(proof['status'], 'feasible_upper_bound')
+        self.assertEqual(proof['earliest_not_ruled_out'], 3)
+        offer = proof['checked_offer']
+        self.assertEqual((offer['due_wave'], offer['source']), (6, 'protected_peer_witness_rechecked'))
+        self.assertEqual(offer['witness']['due_finishes'], {'C': 2, 'F': 5, 'Q': 7, 'X': 6})
+        self.assertTrue(any(row.get('reason') == 'search_scope_limit' for row in proof['date_checks']))
+
+    def test_real_date_probe_limit_preserves_a_checked_date_and_unproved_interval(self):
+        self.start([('P', 'Role', []), ('C', 'Role', ['P']), ('B', 'Role', [])])
+        self.edit('effort', 'B', 64)
+        self.edit('deadline', 'B', 1000)
+        self.edit('deadline', 'C', 1)
+        proof = self.call('deadline-extension', 'C', '--latest', 1000)
+        self.assertEqual(proof['status'], 'feasible_upper_bound')
+        self.assertEqual(proof['limiting_reason'], 'candidate_date_limit')
+        self.assertEqual((proof['earliest_not_ruled_out'], proof['checked_offer']['due_wave']), (2, 66))
+        self.assertEqual(len(proof['date_checks']), 12)
+        self.assertEqual(proof['checked_offer']['witness']['due_finishes'], {'B': 64, 'C': 66})
+
+    def test_guide_plan_can_be_applied_on_a_fork_and_restored_without_changing_the_source(self):
+        self.call('init', ROOT / 'examples' / 'deadline-extension-plan.json', *self.actor)
+        for args in [('effort', 'build', 2), ('deadline', 'approval', 1),
+                     ('deadline', 'build', 6), ('deadline', 'review', 2)]:
+            self.edit(*args)
+        baseline = self.call('show')
+        study = self.call('deadline-extension', 'review', '--latest', 6, '--revision', 5)
+        self.assertEqual((study['status'], study['checked_offer']['due_wave']), ('minimum_extension', 3))
+        self.call('fork', 'proposal', '--revision', 5, *self.actor)
+        self.call('--scenario', 'proposal', 'deadline', 'review', 3, '--expect', 1, *self.actor)
+        self.assertEqual(self.call('--scenario', 'proposal', 'deadline-check')['baseline']['status'], 'feasible')
+        self.call('--scenario', 'proposal', 'deadline', 'review', 3, '--expect', 1, *self.actor, ok=False)
+        self.call('--scenario', 'proposal', 'restore', 1, '--expect', 2, *self.actor)
+        self.assertEqual(self.call('--scenario', 'proposal', 'show')['forecast'], baseline['forecast'])
+        self.assertEqual(self.call('show'), baseline)
+        self.edit('effort', 'approval', 2)
+        impossible = self.call('deadline-extension', 'review', '--latest', 100)
+        self.assertEqual(impossible['status'], 'protected_deadlines_infeasible')
+        self.assertEqual(impossible['peer_certificate']['task'], 'approval')
+        self.assertEqual(self.call('deadline-extension', 'review', '--latest', 6, '--revision', 5), study)

@@ -11,6 +11,13 @@ identifies the package built from that revision.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-11-30
+
+- Study the least postponement of one outstanding deadline inside a supplied window while protecting every other outstanding due wave. Return a checked schedule, the strongest rejected prefix and an explicit conclusion about whether the minimum is established.
+- Reuse a complete protected-peer schedule when it already includes the target as a prerequisite. An inconclusive bounded search retains verified options without assigning a false minimum.
+- The [operator walkthrough](docs/deadline-extension.md) covers a one-wave extension, a fixed peer that cannot be rescued, a guarded fork and restoration.
+
+
 ## [2.3.0] - 2026-11-30
 
 - Check whether a schedule can meet all outstanding deadlines under the saved staffing and calendar. A feasible answer includes checked occupied waves. An infeasible answer identifies a necessary bound or an exhausted finite search.
