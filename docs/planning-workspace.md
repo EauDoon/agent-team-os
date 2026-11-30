@@ -34,7 +34,7 @@ Each assignment uses one worker of its role for its declared effort (default one
 
 Role pools share the total worker limit. A zero-slot role makes its unfinished assignments and dependents unforecastable. Outages pause ongoing work for the inclusive interval. Available work resumes before new assignments. Ties go to the earliest due wave, longest remaining dependency chain by effort, then assignment ID. Forecasts are deterministic feasible schedules. Real elapsed time and optimal schedules require evidence outside this model.
 
-`scheduled_finish` covers the schedulable portion. Read `complete_forecast`, `unforecastable_deadlines` and assignment status alongside it. Accepted work is treated as complete before wave one. Its actual completion time is unknown. The CLI makes no historical on-time claim about it. With a partial forecast, a shorter finish can mean that more work is on hold.
+`scheduled_finish` covers the schedulable portion. Read `complete_forecast`, `unforecastable_deadlines` and assignment status alongside it. In a workspace without work observations, accepted outputs are treated as complete before wave one and their actual completion time is unknown. [Observed work](observed-work.md) adds a scenario clock, measured effort and optional confirmed completion dates. With a partial forecast, a shorter finish can mean that more work is on hold.
 
 ## Changes, exceptions and recovery
 

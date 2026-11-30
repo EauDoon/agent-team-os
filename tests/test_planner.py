@@ -206,3 +206,148 @@ class PlannerCLI(unittest.TestCase):
         self.assertIn('checksum', response['reason'])
         with closing(sqlite3.connect(self.db)) as conn, conn:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM revisions').fetchone()[0], 1)
+
+    def observe(self, rev, wave, rows, *, amend=False, ok=True, scenario='baseline'):
+        self.input.write_text(json.dumps({'through_wave': wave, 'assignments': rows}), encoding='utf-8')
+        return self.edit(rev, 'amend' if amend else 'observe', self.input, ok=ok, scenario=scenario)
+
+    def test_actuals_preserve_original_estimate_and_forecast_only_remaining_waves(self):
+        self.edit(1, 'effort', 'build', 4)
+        self.edit(2, 'accept', 'spec')
+        self.edit(3, 'deadline', 'build', 4)
+        self.edit(4, 'outage', 'Maker', 3, 3)
+        self.observe(5, 2, [{'id': 'build', 'spent': 1, 'remaining': 4}])
+        row = self.call('show')['forecast']['assignments']['build']
+        self.assertEqual((row['effort'], row['observed']['spent'], row['remaining_effort']), (4, 1, 4))
+        self.assertEqual((row['segments'], row['expected_variance'], row['late_by']), ([[4, 7]], 1, 3))
+        self.edit(6, 'effort', 'build', 2)
+        row = self.call('show')['forecast']['assignments']['build']
+        self.assertEqual((row['effort'], row['observed']['baseline_effort'], row['finish']), (2, 4, 7))
+        self.edit(7, 'accept', 'build', ok=False)
+        result = self.call('compare', 'baseline', '--revision', 5)
+        self.assertEqual(result['observed_effort_delta'], 1)
+        self.assertEqual(result['assumptions_changed']['through_wave'], {'before': 0, 'after': 2})
+
+    def test_observed_completion_waits_for_acceptance_then_releases_descendants(self):
+        self.edit(1, 'accept', 'spec')
+        self.edit(2, 'accept', 'design')
+        self.edit(3, 'deadline', 'build', 2)
+        self.observe(4, 5, [{'id': 'build', 'spent': 2, 'remaining': 0, 'completed_wave': 3}])
+        before = self.call('show')['forecast']['assignments']
+        self.assertEqual((before['build']['status'], before['build']['finish'], before['build']['late_by']),
+                         ('awaiting_acceptance', 3, 1))
+        self.assertEqual(before['review']['status'], 'waiting_for_acceptance')
+        self.edit(5, 'accept', 'build')
+        self.assertEqual(self.call('show')['forecast']['assignments']['build']['accepted_wave'], 5)
+        self.assertGreaterEqual(self.call('show')['forecast']['assignments']['review']['finish'], 6)
+        self.observe(6, 5, [{'id': 'review', 'spent': 1, 'remaining': 1}], ok=False)
+        self.edit(6, 'retract', 'spec')
+        self.assertEqual(self.call('show')['forecast']['assignments']['build']['observed']['spent'], 2)
+        self.edit(7, 'accept', 'build', ok=False)
+
+    def test_delayed_report_cannot_establish_lateness_without_exact_finish(self):
+        self.edit(1, 'deadline', 'spec', 3)
+        self.observe(2, 6, [{'id': 'spec', 'spent': 2, 'remaining': 0}])
+        forecast = self.call('show')['forecast']
+        row = forecast['assignments']['spec']
+        self.assertEqual(row['observed']['completed_by_wave'], 6)
+        self.assertIsNone(row['finish'])
+        self.assertIsNone(row['late_by'])
+        self.assertEqual(forecast['unverified_completion_deadlines'], ['spec'])
+        self.observe(3, 6, [{'id': 'spec', 'spent': 2, 'remaining': 0, 'completed_wave': 2}], amend=True)
+        self.assertEqual(self.call('show')['forecast']['assignments']['spec']['late_by'], 0)
+        self.observe(4, 7, [{'id': 'spec', 'spent': 2, 'remaining': 0}])
+        self.assertEqual(self.call('show')['forecast']['assignments']['spec']['finish'], 2)
+        self.observe(5, 7, [{'id': 'spec', 'spent': 2, 'remaining': 0, 'completed_wave': 1}], amend=True, ok=False)
+
+    def test_checkpoint_correction_uses_prior_floor_and_preserves_history(self):
+        self.observe(1, 2, [{'id': 'spec', 'spent': 1, 'remaining': 4}])
+        self.observe(2, 4, [{'id': 'spec', 'spent': 3, 'remaining': 2}])
+        self.observe(3, 4, [{'id': 'spec', 'spent': 2, 'remaining': 2}], ok=False)
+        self.observe(3, 2, [{'id': 'spec', 'spent': 1, 'remaining': 2}], amend=True, ok=False)
+        self.observe(3, 4, [{'id': 'spec', 'spent': 0, 'remaining': 1}], amend=True, ok=False)
+        self.observe(3, 4, [{'id': 'spec', 'spent': 2, 'remaining': 3}], amend=True)
+        history = self.call('history')['events']
+        self.assertEqual(history[0]['detail']['assignments'], [{'id': 'spec', 'spent': 2, 'remaining': 3}])
+        self.assertEqual(history[0]['detail']['source_sha256'], hashlib.sha256(self.input.read_bytes()).hexdigest())
+        self.assertEqual(self.call('show', '--revision', 3)['forecast']['observed_worker_waves'], 3)
+        self.edit(4, 'restore', 3)
+        self.assertEqual(self.call('show')['forecast']['observed_worker_waves'], 3)
+
+    def test_idle_and_parallel_reports_use_one_scenario_calendar(self):
+        self.edit(1, 'workers', 2)
+        self.observe(2, 1, [{'id': 'spec', 'spent': 1, 'remaining': 2},
+                            {'id': 'memo', 'spent': 1, 'remaining': 1}])
+        forecast = self.call('show')['forecast']
+        self.assertEqual((forecast['through_wave'], forecast['observed_worker_waves']), (1, 2))
+        self.observe(3, 9000, [])
+        self.edit(4, 'outage', 'Analyst', 9001, 12000)
+        self.edit(5, 'deadline', 'memo', 12000)
+        report = self.call('show')['forecast']
+        self.assertEqual((report['through_wave'], report['observed_worker_waves']), (9000, 2))
+        self.assertEqual(report['assignments']['memo']['segments'], [[12001, 12001]])
+        self.observe(6, 8999, [], ok=False)
+
+    def test_upgrade_is_atomic_and_historical_formats_reopen(self):
+        def format_number():
+            with closing(sqlite3.connect(self.db)) as conn:
+                return conn.execute('PRAGMA user_version').fetchone()[0]
+        self.assertEqual(format_number(), 1)
+        valid = {'id': 'spec', 'spent': 1, 'remaining': 1}
+        for bad in ({'id': 'unknown', 'spent': 1, 'remaining': 1}, valid,
+                    {'id': 'memo', 'spent': True, 'remaining': 1},
+                    {'id': 'memo', 'spent': 1, 'remaining': 0, 'completed_wave': 3}):
+            self.observe(1, 2, [valid, bad], ok=False)
+            self.assertEqual(format_number(), 1)
+            self.assertEqual(self.call('show')['revision'], 1)
+        self.observe(1, 2, [valid])
+        self.assertEqual(format_number(), 2)
+        self.call('fork', 'legacy', '--revision', 1, *self.actor)
+        self.assertEqual(self.call('show', scenario='legacy')['forecast']['through_wave'], 0)
+        self.call('fork', 'observed', '--revision', 2, *self.actor)
+        self.assertEqual(self.call('show', scenario='observed')['forecast']['through_wave'], 2)
+        self.edit(2, 'restore', 1)
+        self.assertEqual(format_number(), 2)
+        self.assertEqual(self.call('show')['forecast']['observed_worker_waves'], 0)
+
+    def test_duplicate_acceptance_cannot_redate_an_earlier_accepted_output(self):
+        self.edit(1, 'accept', 'spec')
+        self.observe(2, 3, [{'id': 'build', 'spent': 2, 'remaining': 1}])
+        self.edit(3, 'accept', 'spec', ok=False)
+        self.assertIsNone(self.call('show')['forecast']['assignments']['spec']['accepted_wave'])
+        self.observe(3, 3, [{'id': 'build', 'spent': 3, 'remaining': 0}], amend=True)
+
+    def test_corrupt_head_recovers_by_fork_from_last_good_checkpoint(self):
+        self.observe(1, 3, [{'id': 'memo', 'spent': 2, 'remaining': 1}])
+        self.observe(2, 4, [{'id': 'memo', 'spent': 3, 'remaining': 0}])
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute("UPDATE revisions SET snapshot='{}' WHERE scenario='baseline' AND revision=3")
+        self.call('show', ok=False)
+        self.edit(3, 'restore', 2, ok=False)
+        self.call('fork', 'recovered', '--revision', 2, *self.actor)
+        recovered = self.call('show', scenario='recovered')
+        self.assertEqual(recovered['forecast']['assignments']['memo']['observed']['spent'], 2)
+        self.assertEqual(self.call('list')['scenarios'][0]['revision'], 3)
+
+    def test_dependency_revisions_hold_stale_estimates_until_operator_rechecks(self):
+        self.edit(1, 'accept', 'spec')
+        self.observe(2, 2, [{'id': 'build', 'spent': 1, 'remaining': 2}])
+        self.edit(3, 'depend', 'build', '--on', 'memo', '--on', 'spec')
+        held = self.call('show')['forecast']
+        self.assertEqual(held['assignments']['build']['status'], 'needs_recheck')
+        self.assertEqual(held['assignments']['review']['status'], 'waiting_for_recheck')
+        self.assertEqual(held['observed_worker_waves'], 1)
+        self.assertIsNone(held['remaining_worker_waves'])
+        self.assertIsNone(self.call('compare', 'baseline', '--revision', 3)['remaining_effort_delta'])
+        self.observe(4, 2, [{'id': 'build', 'spent': 1, 'remaining': 1}], ok=False)
+        self.edit(4, 'accept', 'memo')
+        self.observe(5, 2, [{'id': 'build', 'spent': 1, 'remaining': 1}])
+        row = self.call('show')['forecast']['assignments']['build']
+        self.assertEqual((row['status'], row['remaining_effort'], row['observed']['spent']), ('scheduled', 1, 1))
+
+    def test_exact_completion_must_follow_an_earlier_unfinished_observation(self):
+        self.observe(1, 3, [{'id': 'spec', 'spent': 2, 'remaining': 1}])
+        self.observe(2, 5, [{'id': 'spec', 'spent': 2, 'remaining': 0, 'completed_wave': 3}], ok=False)
+        self.observe(2, 5, [{'id': 'spec', 'spent': 2, 'remaining': 0, 'completed_wave': 4}])
+        self.assertEqual(self.call('show')['forecast']['assignments']['spec']['finish'], 4)
+        self.observe(3, 5, [{'id': 'spec', 'spent': 2, 'remaining': 0, 'completed_wave': 3}], amend=True, ok=False)
