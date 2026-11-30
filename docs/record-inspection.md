@@ -228,7 +228,9 @@ and stop obsolete owners before resuming work under a revised plan.
 dependents in either the old or new dependency graph. Removed inputs still
 trigger rechecks of their former consumers. Global objective, completion or
 budget changes conservatively flag every surviving assignment. This is an
-impact review queue, not automatic rejection of previously accepted work.
+impact review queue, not automatic rejection of previously accepted work. Adding or removing
+the optional fixed v0.1 role-brief marker remains visible as a record difference,
+but alone does not change scope or invalidate accepted work.
 
 ## Trace changed evidence to affected claims
 
@@ -298,3 +300,20 @@ severity, disposition or evidence under a stable ID. The comparison lists
 changed report-level fields, reports closure readiness for each snapshot and
 rejects ambiguous duplicate finding IDs. A removed finding still needs review.
 Successful comparison means both snapshots could be compared.
+
+## Model capacity without dispatching work
+
+Run `python3 scripts/inspect_records.py capacity templates/routing-plan.json --workers 2 --focus build`.
+Repeat `--accepted ID` and `--blocked ID` to model a checkpoint, using the normal
+plan validator. Accepted dependencies are satisfied; a held assignment and all
+its dependents are excluded, never silently counted as completed.
+
+The report gives one deterministic critical path and all zero-slack assignments,
+per-assignment slack, a lower bound, a feasible worker-limited schedule, idle
+worker slots, and a small worker-count sensitivity table. It also identifies
+redundant direct edges, the downstream impact of each held task, workload by
+role, and the upstream prerequisites and dependent deliverables of a selected
+assignment. Budget headroom assumes one unit per original assignment after the
+review reserve. Specifying more workers than the declared cap only models a
+counterfactual and is flagged. Work is modeled in equal waves, not hours;
+different durations, human availability and exhausted retry budgets are unknown.
