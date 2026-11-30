@@ -11,6 +11,13 @@ identifies the package built from that revision.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-11-30
+
+- Check whether a schedule can meet all outstanding deadlines under the saved staffing and calendar. A feasible answer includes checked occupied waves. An infeasible answer identifies a necessary bound or an exhausted finite search.
+- Test one more qualified role slot at the same total worker count. Recheck the original witness if the relaxed cap changes the ordinary forecast's priority order. Gates and search limits produce an explicit unknown result.
+- The [deadline decision guide](docs/deadline-check.md) includes a uniquely feasible four-wave counterexample, an impossible serial chain, source material and an independent verification method.
+
+
 ## [2.2.0] - 2026-11-30
 
 - Export a pinned range of one planning scenario as portable numeric evidence. A reviewer can recompute every forecast and compare revisions offline with the retained file digest. The operator can resolve task and role numbers through the private local lookup.
