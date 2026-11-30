@@ -1,0 +1,60 @@
+# Review a planning scenario offline
+
+An operator can give a reviewer one local evidence file covering a selected slice of a scenario. Each revision includes its decision category and the numeric inputs needed to recompute the forecast. The reviewer can examine the timeline, inspect an individual forecast or compare two revisions using the extracted Agent Team package.
+
+## Create a handoff
+
+The example below starts with a fresh 2.2 checkout or extracted package. Use a new local workspace and output path.
+
+```sh
+python3 scripts/planner.py team.sqlite init templates/routing-plan.json --actor operator --reason "Reviewed routing plan"
+python3 scripts/planner.py team.sqlite effort build 3 --expect 1 --actor operator --reason "Three-wave build"
+python3 scripts/planner.py team.sqlite accept requirements --expect 2 --actor operator --reason "Requirements accepted"
+```
+
+Save this local report as `observed.json`.
+
+```json
+{"through_wave":2,"assignments":[{"id":"build","spent":1,"remaining":3}]}
+```
+
+```sh
+python3 scripts/planner.py team.sqlite observe observed.json --expect 3 --actor operator --reason "Checked progress"
+python3 scripts/planner.py team.sqlite handoff --from-revision 2 --revision 4 --output review.json
+```
+
+Retain the `sha256` from the export receipt independently of the evidence file. The inclusive range selects exactly three decisions. For a named alternative, place `--scenario NAME` after the database path and before `handoff`. Each export contains 1–16 consecutive revisions and is limited to 1 MiB. If it exceeds either limit, select a smaller range. A one-revision export gives a standalone snapshot.
+
+Export reads a consistent SQLite snapshot, verifies each selected snapshot checksum, and recomputes the forecasts from the portable inputs. It creates the complete output exclusively on the same filesystem. A missing or damaged revision in the range prevents publication. Selecting an earlier verified range can recover evidence when a later head is damaged. Export is read-only for database formats 1 and 2.
+
+## Verify and replay
+
+Use an independent copy of the same reviewed package. Replace `EXPECTED_SHA256` with the exact 64-character value retained from the export receipt.
+
+```sh
+python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256
+python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256 --revision 4
+python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256 --compare 3 4
+```
+
+The first command returns the decision category, calendar, outstanding and observed effort, and forecast finish for each revision. The second returns the numeric model and recomputed task forecasts at revision 4. In this example the build, task 1, has one spent worker-wave, three remaining and a projected finish at wave five. The last command compares individual assignment assumptions, readiness, schedule segments and totals. All three commands verify every included revision before returning results. A rejected file or a revision outside the supplied range produces a nonzero exit.
+
+Task and role numbers are one-based. They follow the source planner's sorted identifier order so scheduling ties replay identically. The operator can resolve a reviewer's task or role reference privately at the source.
+
+```sh
+python3 scripts/planner.py team.sqlite handoff-map --revision 4
+```
+
+The map contains local assignment IDs and role names. The export receipt and evidence file omit this map.
+
+## What crosses the review boundary
+
+The evidence file contains revision numbers, decision categories, task and role counts, dependency topology, staffing, outage and deadline waves, acceptance, open-exception counts, observed effort, remaining estimates, completion bounds and per-revision forecast digests. These details can reveal project structure and timing, especially to someone familiar with the project. Inspect the selected range before sharing.
+
+Source names, objectives, briefs, output names, paths, scenario names, actor names, exception owners, rationales, observation-file digests and unrelated revisions stay in the workspace. Sibling scenarios and later activity cannot change the bytes of a previously selected export. The operator controls any transmission of the resulting file.
+
+The recipient checks the exact file digest and independently derives forecasts from the numeric inputs. A matching digest proves agreement with the retained bytes. Publisher identity and the truth of an operator's reports require separate evidence. Each frame describes the recorded operation category and modeled state. Replaying forecasts cannot reconstruct the omitted decision arguments or authenticate the private history. The recipient tool opens no planning database and applies no decisions.
+
+## Deadline bounds
+
+A completion interval can prove that an assignment was late even when the exact delay is unknown. A task unfinished at wave three and reported complete by wave five, with a deadline at wave two, is at least two and at most three waves late. Its row reports `late_by_min: 2`, `late_by_max: 3`, and `late_by: null`. The planner includes the assignment in its late list. When a deadline falls inside the completion interval, the historical outcome remains uncertain.
