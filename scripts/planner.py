@@ -17,7 +17,7 @@ if __package__:
     from .author import write_new_text
     from .check import MAX_BYTES, load_json_snapshot
     from . import review_handoff
-    from .deadline_check import deadline_check
+    from .deadline_check import deadline_check, settled_target
     from .deadline_extension import deadline_extension
     from .planning_model import change, compare, forecast, initial_state, observe, short_text
     from .version import add_version_flag
@@ -26,7 +26,7 @@ else:
     from author import write_new_text
     from check import MAX_BYTES, load_json_snapshot
     import review_handoff
-    from deadline_check import deadline_check
+    from deadline_check import deadline_check, settled_target
     from deadline_extension import deadline_extension
     from planning_model import change, compare, forecast, initial_state, observe, short_text
     from version import add_version_flag
@@ -59,12 +59,12 @@ def scenario_name(value):
     return value
 
 
-def append(db, name, revision, args, state, detail):
+def append(db, name, revision, args, state, detail, *, operation=None):
     body = encode(state)
     checksum = digest(body)
     db.execute('INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?)',
                (name, revision, short_text(args.actor, 'actor'), short_text(args.reason, 'reason'),
-                args.command, encode(detail), datetime.now(timezone.utc).isoformat(), checksum, body))
+                operation or args.command, encode(detail), datetime.now(timezone.utc).isoformat(), checksum, body))
     return {'scenario': name, 'revision': revision, 'sha256': checksum}
 
 
@@ -148,11 +148,54 @@ def handoff(db, args):
     return {'from_revision': first, 'revision': last, 'frames': len(frames), 'sha256': digest(content)}
 
 
+def review_date(db, args, revision, destination):
+    """Assess one date against the destination while retaining immutable fork provenance."""
+    source_revision, proposal = load(db, args.source, args.source_revision)
+    origin = db.execute('SELECT operation, detail FROM revisions WHERE scenario=? AND revision=1',
+                        (args.source,)).fetchone()
+    if not origin or origin['operation'] != 'fork' or args.source == args.scenario:
+        raise RecordError('source must be a direct fork of the destination')
+    lineage = json.loads(origin['detail'])
+    if lineage['from_scenario'] != args.scenario:
+        raise RecordError('source must be a direct fork of the destination')
+    if type(lineage['from_revision']) is not int:
+        raise RecordError('fork origin has an invalid revision')
+    base_revision, base = load(db, args.scenario, lineage['from_revision'])
+    _, fork_start = load(db, args.source, 1)
+    if encode(base) != encode(fork_start) or revision < base_revision:
+        raise RecordError('fork origin does not match the selected destination history')
+    key = args.assignment
+    if key not in {item['id'] for item in base['plan']['assignments']}:
+        raise RecordError('unknown assignment')
+    original = base['deadlines'].get(key)
+    proposed = proposal['deadlines'].get(key)
+    current = destination['deadlines'].get(key)
+    report = {'scenario': args.scenario, 'revision': revision, 'base_revision': base_revision,
+              'source': args.source, 'source_revision': source_revision,
+              'source_sha256': digest(encode(proposal)), 'assignment': key,
+              'original_wave': original, 'current_wave': current, 'proposed_wave': proposed}
+    if original is None or proposed is None or original == proposed:
+        return {**report, 'status': 'no_revised_date'}
+    if current == proposed:
+        return {**report, 'status': 'already_matches'}
+    if current != original:
+        return {**report, 'status': 'date_conflict'}
+    if settled_target(proposal, key):
+        return {**report, 'status': 'source_target_settled'}
+    candidate = {**destination, 'deadlines': {**destination['deadlines'], key: proposed}}
+    check = deadline_check(candidate)
+    if key in check['historical_deadlines']:
+        return {**report, 'status': 'destination_target_settled'}
+    status = check['baseline']['status']
+    return {**report, 'status': 'ready' if status == 'feasible' else status,
+            'deadline_check': check}
+
+
 def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
         return initialize(args)
-    with transaction(args.database, args.command in (*MUTATIONS, 'fork')) as db:
+    with transaction(args.database, args.command in (*MUTATIONS, 'fork', 'adopt-date')) as db:
         if args.command == 'handoff':
             return handoff(db, args)
         if args.command == 'list':
@@ -161,6 +204,19 @@ def run(args):
             return {'scenarios': [dict(row) for row in rows]}
         name = args.scenario
         revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command in ('review-date', 'adopt-date'):
+            if args.command == 'adopt-date' and args.expect != revision:
+                raise RecordError('stale revision; review the current destination and retry')
+            report = review_date(db, args, revision, state)
+            if args.command == 'review-date':
+                return report
+            if report['status'] != 'ready':
+                raise RecordError('date adoption refused: ' + report['status'])
+            detail = {key: value for key, value in report.items() if key != 'deadline_check'}
+            detail.update(decision='adopt-date', wave=report['proposed_wave'],
+                          witness_sha256=digest(encode(report['deadline_check']['baseline']['witness'])))
+            state['deadlines'][args.assignment] = report['proposed_wave']
+            return append(db, name, revision + 1, args, state, detail, operation='deadline')
         if args.command == 'deadline-extension':
             return {'scenario': name, 'revision': revision, **deadline_extension(state, args.assignment, args.latest)}
         if args.command == 'deadline-check':
@@ -218,6 +274,8 @@ def parser():
     result.add_argument('--scenario', default='baseline', help='scenario name (default: baseline)')
     commands = result.add_subparsers(dest='command', required=True)
     names = {
+        'review-date': 'check a pinned fork date against the destination scenario',
+        'adopt-date': 'record one checked date from a direct fork on the guarded destination',
         'deadline-extension': 'find the least justified postponement of one deadline while protecting its peers',
         'deadline-check': 'test deadline feasibility and a one-role-slot staffing counterfactual',
         'handoff-map': 'look up task and role aliases privately in the local workspace',
@@ -242,6 +300,10 @@ def parser():
         'restore': 'restore an earlier revision as a new auditable decision',
     }
     sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
+    for key in ('review-date', 'adopt-date'):
+        sub[key].add_argument('source', help='direct fork containing the proposed date')
+        sub[key].add_argument('assignment')
+        sub[key].add_argument('--source-revision', type=int, required=True)
     sub['deadline-extension'].add_argument('assignment')
     sub['deadline-extension'].add_argument('--latest', type=int, required=True, help='inclusive latest acceptable due wave')
     sub['deadline-extension'].add_argument('--revision', type=int, help='pin a saved scenario revision')
@@ -254,12 +316,12 @@ def parser():
     sub['init'].add_argument('plan', type=Path)
     for key in ('observe', 'amend'):
         sub[key].add_argument('record', type=Path)
-    for key in (*MUTATIONS, 'init', 'fork'):
+    for key in (*MUTATIONS, 'init', 'fork', 'adopt-date'):
         sub[key].add_argument('--actor', required=True, help='operator recording the decision')
         sub[key].add_argument('--reason', required=True, help='reason for the decision')
-    for key in MUTATIONS:
+    for key in (*MUTATIONS, 'adopt-date'):
         sub[key].add_argument('--expect', type=int, required=True, help='expected current scenario revision')
-    for key in ('show', 'history', 'compare', 'fork'):
+    for key in ('show', 'history', 'compare', 'fork', 'review-date'):
         sub[key].add_argument('--revision', type=int, required=key == 'fork', help='source scenario revision')
     sub['history'].add_argument('--limit', type=int, default=50)
     sub['fork'].add_argument('target')
