@@ -11,6 +11,11 @@ identifies the package built from that revision.
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-01
+
+- Reconcile cumulative work checkpoints against a pinned staffing calendar. Return a feasible assignment of worker-waves, or an exact shortfall with a maximum partial placement and capacity certificate.
+- Follow amendments, restores and inherited fork history. The [operator walkthrough](docs/effort-reconciliation.md) compares three calendars, corrects one checkpoint and recovers its previous result.
+
 ## [2.6.0] - 2026-12-01
 
 - Compare every outstanding due date at one revision with recorded work at a second revision of the same scenario. Retimed and cleared commitments retain their original dates.
