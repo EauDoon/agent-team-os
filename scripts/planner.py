@@ -16,6 +16,7 @@ from pathlib import Path
 if __package__:
     from .author import write_new_text
     from .check import MAX_BYTES, load_json_snapshot
+    from .commitment_outcomes import commitment_outcomes
     from . import review_handoff
     from .deadline_check import deadline_check, settled_target
     from .deadline_extension import deadline_extension
@@ -25,6 +26,7 @@ if __package__:
 else:
     from author import write_new_text
     from check import MAX_BYTES, load_json_snapshot
+    from commitment_outcomes import commitment_outcomes
     import review_handoff
     from deadline_check import deadline_check, settled_target
     from deadline_extension import deadline_extension
@@ -191,6 +193,60 @@ def review_date(db, args, revision, destination):
             'deadline_check': check}
 
 
+def outcome_history(db, name, anchor, evidence):
+    """Find the first effective break in each assignment's recorded delivery since the anchor."""
+    if anchor > evidence:
+        raise RecordError('evidence revision must be at or after the commitment revision')
+    rows = db.execute('SELECT revision, operation, detail FROM revisions WHERE scenario=? '
+                      'AND revision>? AND revision<=? ORDER BY revision DESC', (name, anchor, evidence))
+    expected = evidence
+    changes = {}
+    amendments = {}
+    for row in rows:
+        revision = row['revision']
+        if revision > expected:
+            continue  # A restore discarded these revisions.
+        if revision != expected:
+            raise RecordError('missing revision in effective outcome history')
+        operation = row['operation']
+        expected = revision - 1
+        if operation not in ('restore', 'depend', 'retract', 'observe', 'amend'):
+            continue
+        detail = json.loads(row['detail'])
+        event = {'revision': revision, 'operation': operation}
+        _, after = load(db, name, revision)
+        if operation == 'restore':
+            target = detail['from_revision']
+            if type(target) is not int or not 1 <= target < revision:
+                raise RecordError('invalid restore revision in planning history')
+            _, restored = load(db, name, target)
+            if encode(after) != encode(restored):
+                raise RecordError('restore origin does not match the stored snapshot')
+            if target < anchor:
+                return {}, {**event, 'from_revision': target}
+            expected = target
+        elif operation in ('depend', 'retract'):
+            key = detail['assignment']
+            changes[key] = {**event, 'assignment': key}
+        elif operation == 'amend':
+            # Walking backward, only the last correction to each report survives.
+            for report_row in detail['assignments']:
+                key = report_row['id']
+                amendments.setdefault(key, after['observations'][key])
+        else:
+            _, before = load(db, name, revision - 1)
+            for report_row in detail['assignments']:
+                key = report_row['id']
+                prior = before.get('observations', {}).get(key)
+                current = amendments.pop(key, after['observations'][key])
+                if (prior and prior['remaining'] == 0 and not prior['needs_recheck']
+                        and (current['remaining'] > 0 or current['spent'] > prior['spent'])):
+                    changes[key] = {**event, 'assignment': key, 'reason': 'completed_work_reopened'}
+    if expected != anchor:
+        raise RecordError('missing revision in effective outcome history')
+    return changes, None
+
+
 def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
@@ -204,6 +260,10 @@ def run(args):
             return {'scenarios': [dict(row) for row in rows]}
         name = args.scenario
         revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command == 'commitment-outcomes':
+            anchor, committed = load(db, name, args.commitment_revision)
+            changes, reset = outcome_history(db, name, anchor, revision)
+            return commitment_outcomes(name, anchor, committed, revision, state, changes, reset)
         if args.command in ('review-date', 'adopt-date'):
             if args.command == 'adopt-date' and args.expect != revision:
                 raise RecordError('stale revision; review the current destination and retry')
@@ -274,6 +334,7 @@ def parser():
     result.add_argument('--scenario', default='baseline', help='scenario name (default: baseline)')
     commands = result.add_subparsers(dest='command', required=True)
     names = {
+        'commitment-outcomes': 'compare pinned outstanding commitments with subsequent recorded work',
         'review-date': 'check a pinned fork date against the destination scenario',
         'adopt-date': 'record one checked date from a direct fork on the guarded destination',
         'deadline-extension': 'find the least justified postponement of one deadline while protecting its peers',
@@ -300,6 +361,9 @@ def parser():
         'restore': 'restore an earlier revision as a new auditable decision',
     }
     sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
+    sub['commitment-outcomes'].add_argument('--commitment-revision', type=int, required=True)
+    sub['commitment-outcomes'].add_argument('--revision', type=int, required=True,
+                                             help='pinned evidence revision in this scenario')
     for key in ('review-date', 'adopt-date'):
         sub[key].add_argument('source', help='direct fork containing the proposed date')
         sub[key].add_argument('assignment')
