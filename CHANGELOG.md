@@ -11,6 +11,11 @@ identifies the package built from that revision.
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-01
+
+- Review one revised deadline from a pinned direct fork against its original date and the current destination. The feasibility check uses the destination’s recorded staffing, work, prerequisites and peer commitments.
+- Adopt a ready date with an expected destination revision. A single deadline history entry records the fork, source revision, original date, operator and checked schedule digest. The [operator guide](docs/date-adoption.md) covers conflicts and selective reversal.
+
 ## [2.4.0] - 2026-11-30
 
 - Study the least postponement of one outstanding deadline inside a supplied window while protecting every other outstanding due wave. Return a checked schedule, the strongest rejected prefix and an explicit conclusion about whether the minimum is established.
