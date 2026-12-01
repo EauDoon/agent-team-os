@@ -11,6 +11,11 @@ identifies the package built from that revision.
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-01
+
+- Compare every outstanding due date at one revision with recorded work at a second revision of the same scenario. Retimed and cleared commitments retain their original dates.
+- Report exact, bounded and unfinished evidence. Preserve uncertainty when a completion report spans the due date or rework breaks continuity. The [operator walkthrough](docs/commitment-outcomes.md) covers amendment, replay and recovery.
+
 ## [2.5.0] - 2026-12-01
 
 - Review one revised deadline from a pinned direct fork against its original date and the current destination. The feasibility check uses the destination’s recorded staffing, work, prerequisites and peer commitments.

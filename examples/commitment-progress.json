@@ -1,0 +1,8 @@
+{
+  "through_wave": 5,
+  "assignments": [
+    {"id": "approval", "spent": 1, "remaining": 0, "completed_wave": 1},
+    {"id": "build", "spent": 2, "remaining": 0, "completed_wave": 5},
+    {"id": "review", "spent": 1, "remaining": 0, "completed_wave": 4}
+  ]
+}
