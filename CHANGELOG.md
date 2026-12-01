@@ -11,6 +11,11 @@ identifies the package built from that revision.
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-01
+
+- Preview and record an in-flight role transfer at a task-specific checkpoint. Retain earlier work attribution, existing assignment scope and the original roster. The [operator guide](docs/role-transfer.md) covers peer forecast changes, correction and recovery.
+- Replay portable ranges containing a role transfer with stable numeric aliases and redacted vacant slots. The first local transfer activates workspace format 4 and preserves prior case decisions.
+
 ## [2.8.0] - 2026-12-01
 
 - Track collective staffing discrepancies with a scenario-local case journal, named owners and immutable opening evidence. Case creation leaves task reports available for correction.

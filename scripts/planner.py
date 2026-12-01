@@ -21,7 +21,7 @@ if __package__:
     from . import effort_cases, review_handoff
     from .deadline_check import deadline_check, settled_target
     from .deadline_extension import deadline_extension
-    from .planning_model import change, compare, forecast, initial_state, observe, short_text
+    from .planning_model import change, compare, forecast, initial_state, observe, review_transfer, short_text
     from .version import add_version_flag
     from .workflows import RecordError
 else:
@@ -33,7 +33,7 @@ else:
     import review_handoff
     from deadline_check import deadline_check, settled_target
     from deadline_extension import deadline_extension
-    from planning_model import change, compare, forecast, initial_state, observe, short_text
+    from planning_model import change, compare, forecast, initial_state, observe, review_transfer, short_text
     from version import add_version_flag
     from workflows import RecordError
 
@@ -41,6 +41,7 @@ else:
 APP_ID = 0x41545032
 LEGACY_FORMAT = 1
 OBSERVATION_FORMAT = 2
+ROLE_TRANSFER_FORMAT = 4
 SCHEMA = """CREATE TABLE revisions (
     scenario TEXT NOT NULL, revision INTEGER NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL,
     operation TEXT NOT NULL, detail TEXT NOT NULL, recorded TEXT NOT NULL, digest TEXT NOT NULL,
@@ -102,7 +103,7 @@ def transaction(path, write):
         db.execute('PRAGMA trusted_schema=OFF')
         db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         if (db.execute('PRAGMA application_id').fetchone()[0] != APP_ID or
-                db.execute('PRAGMA user_version').fetchone()[0] not in (LEGACY_FORMAT, OBSERVATION_FORMAT, effort_cases.FORMAT)):
+                db.execute('PRAGMA user_version').fetchone()[0] not in (LEGACY_FORMAT, OBSERVATION_FORMAT, effort_cases.FORMAT, ROLE_TRANSFER_FORMAT)):
             raise RecordError('unrecognized planning workspace format')
         yield db
         db.commit()
@@ -133,17 +134,20 @@ def handoff(db, args):
                       'WHERE scenario=? AND revision BETWEEN ? AND ? ORDER BY revision',
                       (args.scenario, first, last))
     frames = []
+    format_name = review_handoff.FORMAT
     for row in rows:
         if digest(row['snapshot']) != row['digest']:
             raise RecordError('stored snapshot checksum mismatch')
         state = json.loads(row['snapshot'])
+        if 'role_catalog' in state:
+            format_name = review_handoff.TRANSFER_FORMAT
         expected = review_handoff.result_view(forecast(state))
         frames.append({'revision': row['revision'], 'decision': row['operation'],
                        'inputs': review_handoff.project(state),
                        'forecast_sha256': digest(encode(expected))})
     if len(frames) != last - first + 1:
         raise RecordError('selected scenario or revision range is incomplete')
-    document = {'format': review_handoff.FORMAT, 'frames': frames}
+    document = {'format': format_name, 'frames': frames}
     content = encode(document) + '\n'
     if len(content) > MAX_BYTES:
         raise RecordError('handoff exceeds 1 MiB; select a shorter revision range')
@@ -362,7 +366,7 @@ def run(args):
     if args.command == 'init':
         return initialize(args)
     case_write = args.command == 'effort-case' and args.case_action in ('open', 'close', 'withdraw')
-    with transaction(args.database, case_write or args.command in (*MUTATIONS, 'fork', 'adopt-date')) as db:
+    with transaction(args.database, case_write or args.command in (*MUTATIONS, 'fork', 'adopt-date', 'transfer-role')) as db:
         if args.command == 'handoff':
             return handoff(db, args)
         if args.command == 'list':
@@ -373,6 +377,22 @@ def run(args):
         if args.command == 'effort-reconciliation':
             return effort_study(db, name, args.revision, args.calendar_revision)
         revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command in ('review-transfer', 'transfer-role'):
+            if args.command == 'transfer-role' and args.expect != revision:
+                raise RecordError('stale revision; review the latest scenario before transferring work')
+            review, candidate = review_transfer(state, args.assignment, args.to)
+            review.update(scenario=name, reviewed_revision=revision)
+            if candidate is not None:
+                review['observation_sha256'] = digest(encode(state['observations'][args.assignment]))
+            if args.command == 'review-transfer':
+                return review
+            if candidate is None:
+                raise RecordError('role transfer refused: ' + review['status'])
+            effect = review.pop('forecast_change')
+            review['forecast_change_sha256'] = digest(encode(effect))
+            effort_cases.ensure_schema(db)
+            db.execute(f'PRAGMA user_version={ROLE_TRANSFER_FORMAT}')
+            return append(db, name, revision + 1, args, candidate, review)
         if args.command == 'effort-case':
             def study(evidence_revision, calendar_revision, cohort_revision, tracked=frozenset()):
                 return effort_study(db, name, evidence_revision, calendar_revision, cohort_revision, tracked)
@@ -452,6 +472,8 @@ def parser():
     result.add_argument('--scenario', default='baseline', help='scenario name (default: baseline)')
     commands = result.add_subparsers(dest='command', required=True)
     names = {
+        'review-transfer': 'review moving an unfinished assignment to another roster role',
+        'transfer-role': 'move remaining work after its latest observed checkpoint',
         'effort-case': 'open, review and resolve a collective effort discrepancy',
         'effort-reconciliation': 'check recorded work against one pinned staffing calendar',
         'commitment-outcomes': 'compare pinned outstanding commitments with subsequent recorded work',
@@ -481,6 +503,10 @@ def parser():
         'restore': 'restore an earlier revision as a new auditable decision',
     }
     sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
+    for key in ('review-transfer', 'transfer-role'):
+        sub[key].add_argument('assignment')
+        sub[key].add_argument('--to', required=True, help='incoming roster role')
+    sub['review-transfer'].add_argument('--revision', type=int, help='pinned planning revision')
     effort_cases.arguments(sub['effort-case'])
     sub['effort-reconciliation'].add_argument('--revision', type=int, required=True, help='evidence revision')
     sub['effort-reconciliation'].add_argument('--calendar-revision', type=int, required=True)
@@ -503,10 +529,10 @@ def parser():
     sub['init'].add_argument('plan', type=Path)
     for key in ('observe', 'amend'):
         sub[key].add_argument('record', type=Path)
-    for key in (*MUTATIONS, 'init', 'fork', 'adopt-date'):
+    for key in (*MUTATIONS, 'init', 'fork', 'adopt-date', 'transfer-role'):
         sub[key].add_argument('--actor', required=True, help='operator recording the decision')
         sub[key].add_argument('--reason', required=True, help='reason for the decision')
-    for key in (*MUTATIONS, 'adopt-date'):
+    for key in (*MUTATIONS, 'adopt-date', 'transfer-role'):
         sub[key].add_argument('--expect', type=int, required=True, help='expected current scenario revision')
     for key in ('show', 'history', 'compare', 'fork', 'review-date'):
         sub[key].add_argument('--revision', type=int, required=key == 'fork', help='source scenario revision')

@@ -25,7 +25,7 @@ python3 scripts/planner.py team.sqlite handoff --from-revision 2 --revision 4 --
 
 Retain the `sha256` from the export receipt independently of the evidence file. The inclusive range selects exactly three decisions. For a named alternative, place `--scenario NAME` after the database path and before `handoff`. Each export contains 1–16 consecutive revisions and is limited to 1 MiB. If it exceeds either limit, select a smaller range. A one-revision export gives a standalone snapshot.
 
-Export reads a consistent SQLite snapshot, verifies each selected snapshot checksum, and recomputes the forecasts from the portable inputs. It creates the complete output exclusively on the same filesystem. A missing or damaged revision in the range prevents publication. Selecting an earlier verified range can recover evidence when a later head is damaged. Export is read-only for database formats 1 and 2.
+Export reads a consistent SQLite snapshot, verifies each selected snapshot checksum, and recomputes the forecasts from the portable inputs. It creates the complete output exclusively on the same filesystem. A missing or damaged revision in the range prevents publication. Selecting an earlier verified range can recover evidence when a later head is damaged. Export opens supported planning databases read-only. In 2.9 this includes formats 1 through 4.
 
 ## Verify and replay
 
@@ -44,6 +44,8 @@ Task and role numbers are one-based. They follow the source planner's sorted ide
 ```sh
 python3 scripts/planner.py team.sqlite handoff-map --revision 4
 ```
+
+Ranges containing a [checkpoint role transfer](role-transfer.md) use handoff v2. Role numbers then identify the original roster even when a slot has no current assignment. Staffing details for vacant slots are omitted. Use a 2.9 reader for these ranges.
 
 The map contains local assignment IDs and role names. The export receipt and evidence file omit this map.
 

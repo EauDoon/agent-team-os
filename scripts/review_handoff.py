@@ -12,18 +12,19 @@ import re
 if __package__:
     from .check import ROOT, load_json, parse_json_bytes, read_json_bytes
     from .inspect_records import inspect_plan
-    from .planning_model import MAX_CALENDAR_WAVE, forecast
+    from .planning_model import MAX_CALENDAR_WAVE, forecast, planning_roles
     from .version import add_version_flag
     from .workflows import RecordError
 else:
     from check import ROOT, load_json, parse_json_bytes, read_json_bytes
     from inspect_records import inspect_plan
-    from planning_model import MAX_CALENDAR_WAVE, forecast
+    from planning_model import MAX_CALENDAR_WAVE, forecast, planning_roles
     from version import add_version_flag
     from workflows import RecordError
 
 
 FORMAT = 'agent-team-planning-handoff/v1'
+TRANSFER_FORMAT = 'agent-team-planning-handoff/v2'
 MAX_FRAMES = 16
 DECISIONS = frozenset('init fork effort workers staff outage remove-outage deadline clear-deadline '
                       'accept retract depend open resolve restore observe amend'.split())
@@ -68,7 +69,7 @@ def result_view(report):
 
 def ordered_tasks_roles(state):
     tasks = sorted(state['plan']['assignments'], key=lambda item: item['id'])
-    roles = sorted({task['brief']['role'] for task in tasks})
+    roles = planning_roles(state)
     return tasks, roles
 
 
@@ -83,9 +84,10 @@ def project(state):
     ids = {task['id']: i for i, task in enumerate(tasks, 1)}
     role_ids = {name: i for i, name in enumerate(roles, 1)}
     holds = [row['assignment'] for row in state['exceptions'].values() if row['status'] == 'open']
+    active = {task['brief']['role'] for task in tasks}
     inputs = {'through_wave': state.get('through_wave', 0), 'workers': int(state['workers']),
               'roles': [{'cap': state['role_caps'].get(role), 'outages': state['outages'].get(role, [])}
-                        for role in roles], 'tasks': []}
+                       if role in active else {'cap': None, 'outages': []} for role in roles], 'tasks': []}
     for task in tasks:
         key = task['id']
         observation = state.get('observations', {}).get(key)
@@ -123,7 +125,7 @@ def checked_observation(row, cutoff, accepted):
         demand(all(row[k] is None for k in ('earliest_completion', 'completed_by_wave', 'completed_wave')))
 
 
-def replay(inputs):
+def replay(inputs, *, transferred_roles=False):
     fields(inputs, ('through_wave', 'workers', 'roles', 'tasks'))
     cutoff = integer(inputs['through_wave'], 0, MAX_CALENDAR_WAVE)
     workers = integer(inputs['workers'], 1, 64)
@@ -189,7 +191,11 @@ def replay(inputs):
             if accepted:
                 demand(wave is not None and wave >= observation['through_wave'])
             state['observations'][key] = observation
-    demand(len(role_use) == len(roles))
+    if transferred_roles:
+        for i, role in enumerate(roles, 1):
+            demand(i in role_use or role == {'cap': None, 'outages': []})
+    else:
+        demand(len(role_use) == len(roles))
     inspect_plan(plan, state['accepted'])
     for task in plan['assignments']:
         key = task['id']
@@ -202,13 +208,38 @@ def replay(inputs):
     return result_view(forecast(state))
 
 
+def verify_transfer(before, after, prior_forecast):
+    """Check the exposed change when a transfer is bracketed by two frames."""
+    demand(before['workers'] == after['workers'] and before['through_wave'] == after['through_wave'])
+    old_roles = {row['role'] for row in before['tasks']}
+    new_roles = {row['role'] for row in after['tasks']}
+    for role in old_roles & new_roles:
+        demand(before['roles'][role - 1] == after['roles'][role - 1])
+    moved = 0
+    for index, (left, right) in enumerate(zip(before['tasks'], after['tasks'])):
+        demand({**left, 'role': right['role']} == right)
+        if left['role'] == right['role']:
+            continue
+        moved += 1
+        observation = left['observed']
+        demand(observation is not None and observation['through_wave'] == before['through_wave']
+               and observation['spent'] > 0 and observation['remaining'] > 0
+               and not observation['needs_recheck'] and not left['accepted'])
+        demand(prior_forecast['tasks'][index]['status'] in ('scheduled', 'unstaffed'))
+        demand(after['roles'][right['role'] - 1]['cap'] != 0)
+    demand(moved == 1)
+
+
 def verify_document(document):
     fields(document, ('format', 'frames'))
-    demand(document['format'] == FORMAT)
+    demand(document['format'] in (FORMAT, TRANSFER_FORMAT))
+    transferred_roles = document['format'] == TRANSFER_FORMAT
+    decisions = DECISIONS | {'transfer-role'} if transferred_roles else DECISIONS
     frames = document['frames']
     demand(isinstance(frames, list) and 1 <= len(frames) <= MAX_FRAMES)
     verified = {}
     roles = None
+    roster_size = None
     first = None
     for index, frame in enumerate(frames):
         fields(frame, ('revision', 'decision', 'inputs', 'forecast_sha256'))
@@ -216,12 +247,21 @@ def verify_document(document):
         if first is None:
             first = rev
         demand(rev == first + index)
-        demand(isinstance(frame['decision'], str) and frame['decision'] in DECISIONS)
+        demand(isinstance(frame['decision'], str) and frame['decision'] in decisions)
         expected = frame['forecast_sha256']
         demand(isinstance(expected, str) and re.fullmatch('[0-9a-f]{64}', expected))
-        report = replay(frame['inputs'])
+        report = replay(frame['inputs'], transferred_roles=transferred_roles)
         grouping = [task['role'] for task in frame['inputs']['tasks']]
-        demand(roles is None or roles == grouping)
+        size = len(frame['inputs']['roles'])
+        if roles is not None:
+            demand(len(roles) == len(grouping) and roster_size == size)
+            moves = sum(a != b for a, b in zip(roles, grouping))
+            if transferred_roles and frame['decision'] == 'transfer-role':
+                prior = verified[rev - 1]
+                verify_transfer(prior['inputs'], frame['inputs'], prior['forecast'])
+            elif not (transferred_roles and frame['decision'] == 'restore'):
+                demand(moves == 0)
+        roster_size = size
         roles = grouping
         demand(hmac.compare_digest(sha(canonical(report).encode('ascii')), expected))
         verified[rev] = {**frame, 'forecast': report}

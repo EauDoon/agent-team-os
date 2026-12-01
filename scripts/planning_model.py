@@ -1,6 +1,7 @@
 """Resource-constrained forecasts for operator-authored planning scenarios."""
 
 from collections import Counter
+from copy import deepcopy
 
 if __package__:
     from .inspect_records import downstream, inspect_plan, require_record
@@ -39,6 +40,46 @@ def assignments_by_id(state):
     return {item['id']: item for item in state['plan']['assignments']}
 
 
+def planning_roles(state):
+    if 'role_catalog' in state:
+        return state['role_catalog']
+    return sorted({item['brief']['role'] for item in state['plan']['assignments']})
+
+
+def review_transfer(state, assignment, target_role):
+    items = assignments_by_id(state)
+    if assignment not in items:
+        raise RecordError('unknown assignment')
+    roster = planning_roles(state)
+    if target_role not in roster:
+        raise RecordError('incoming role must belong to the imported roster')
+    current = items[assignment]['brief']['role']
+    observation = state.get('observations', {}).get(assignment)
+    cutoff = state.get('through_wave', 0)
+    review = {'assignment': assignment, 'outgoing_role': current, 'incoming_role': target_role,
+              'through_wave': cutoff}
+    if current == target_role:
+        return {**review, 'status': 'same_role'}, None
+    if assignment in state['accepted'] or (observation and not observation['remaining']
+                                           and not observation['needs_recheck']):
+        return {**review, 'status': 'settled'}, None
+    if (assignment in downstream(items, open_holds(state)) or
+            not set(items[assignment]['depends_on']) <= set(state['accepted']) or
+            (observation and observation['needs_recheck'])):
+        return {**review, 'status': 'operator_gate'}, None
+    if not observation or observation['through_wave'] != cutoff or not observation['spent']:
+        return {**review, 'status': 'current_progress_required'}, None
+    if state['role_caps'].get(target_role, state['workers']) == 0:
+        return {**review, 'status': 'incoming_role_unstaffed'}, None
+    candidate = deepcopy(state)
+    candidate['role_catalog'] = roster
+    assignments_by_id(candidate)[assignment]['brief']['role'] = target_role
+    require_record('plan', candidate['plan'])
+    difference = compare(forecast(state), forecast(candidate))
+    return {**review, 'status': 'ready', 'cumulative_spent': observation['spent'],
+            'remaining': observation['remaining'], 'forecast_change': difference}, candidate
+
+
 def open_holds(state):
     return {row['assignment'] for row in state['exceptions'].values() if row['status'] == 'open'}
 
@@ -50,7 +91,7 @@ def flag_rechecks(state, affected):
 
 def change(state, args):
     assignments = assignments_by_id(state)
-    roles = {item['brief']['role'] for item in assignments.values()}
+    roles = planning_roles(state)
     assignment = getattr(args, 'assignment', None)
     if assignment is not None and assignment not in assignments:
         raise RecordError('unknown assignment')
