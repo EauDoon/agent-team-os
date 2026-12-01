@@ -11,6 +11,11 @@ identifies the package built from that revision.
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-01
+
+- Track collective staffing discrepancies with a scenario-local case journal, named owners and immutable opening evidence. Case creation leaves task reports available for correction.
+- Resolve a case only when the original cohort fits its pinned calendar, including documented corrections to zero. Preserve withdrawals separately and keep receipts across planning restores. The [operator guide](docs/effort-cases.md) covers upgrade, queue, correction and historical replay.
+
 ## [2.7.0] - 2026-12-01
 
 - Reconcile cumulative work checkpoints against a pinned staffing calendar. Return a feasible assignment of worker-waves, or an exact shortfall with a maximum partial placement and capacity certificate.
