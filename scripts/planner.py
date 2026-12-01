@@ -18,7 +18,7 @@ if __package__:
     from .check import MAX_BYTES, load_json_snapshot
     from .effort_reconciliation import MAX_INCREMENTS, reconcile
     from .commitment_outcomes import commitment_outcomes
-    from . import review_handoff
+    from . import effort_cases, review_handoff
     from .deadline_check import deadline_check, settled_target
     from .deadline_extension import deadline_extension
     from .planning_model import change, compare, forecast, initial_state, observe, short_text
@@ -29,6 +29,7 @@ else:
     from check import MAX_BYTES, load_json_snapshot
     from effort_reconciliation import MAX_INCREMENTS, reconcile
     from commitment_outcomes import commitment_outcomes
+    import effort_cases
     import review_handoff
     from deadline_check import deadline_check, settled_target
     from deadline_extension import deadline_extension
@@ -101,7 +102,7 @@ def transaction(path, write):
         db.execute('PRAGMA trusted_schema=OFF')
         db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         if (db.execute('PRAGMA application_id').fetchone()[0] != APP_ID or
-                db.execute('PRAGMA user_version').fetchone()[0] not in (LEGACY_FORMAT, OBSERVATION_FORMAT)):
+                db.execute('PRAGMA user_version').fetchone()[0] not in (LEGACY_FORMAT, OBSERVATION_FORMAT, effort_cases.FORMAT)):
             raise RecordError('unrecognized planning workspace format')
         yield db
         db.commit()
@@ -249,19 +250,25 @@ def outcome_history(db, name, anchor, evidence):
     return changes, None
 
 
-def report_increments(db, name, revision, evidence):
+def report_increments(db, name, revision, evidence, cohort_revision=None, tracked=None):
     """Recover effective historical checkpoints, including work inherited by forks."""
     increments = []
     amended = {}
     latest_finish = {}
     balances = {key: row['spent'] for key, row in evidence.get('observations', {}).items()}
     visited = {name}
+    cohort_hash = hashlib.sha256() if tracked is not None else None
+    zero_rows = []
+    requested = (name, cohort_revision)
+    included = cohort_revision is None
     while revision:
         rows = db.execute('SELECT revision, operation, detail FROM revisions WHERE scenario=? '
                           'AND revision<=? ORDER BY revision DESC', (name, revision))
         for row in rows:
             if row['revision'] != revision:
                 raise RecordError('missing revision in effort history')
+            if (name, revision) == requested:
+                included = True
             operation = row['operation']
             if operation in ('restore', 'fork'):
                 detail = json.loads(row['detail'])
@@ -288,6 +295,8 @@ def report_increments(db, name, revision, evidence):
                 changed = {key for key in observed if observed[key] != previous.get(key)}
                 if len(declared) != len(detail['assignments']) or not changed <= declared:
                     raise RecordError('checkpoint entries disagree with stored observations')
+                if cohort_hash is not None and included and operation == 'observe' and declared:
+                    cohort_hash.update((encode([name, revision, sorted(declared)]) + '\n').encode('ascii'))
                 items = {item['id']: item for item in state['plan']['assignments']}
                 for item in detail['assignments']:
                     key = item['id']
@@ -312,7 +321,7 @@ def report_increments(db, name, revision, evidence):
                         raise RecordError('effective checkpoint balances do not reconcile')
                     balances[key] = obs['previous_spent']
                     effort = obs['spent'] - obs['previous_spent']
-                    if effort:
+                    if effort and included:
                         parents = items[key]['depends_on']
                         accepted = state.get('accepted_wave', {})
                         first = 1 + max([obs['previous_wave']] + [accepted.get(k, 0) for k in parents])
@@ -321,21 +330,39 @@ def report_increments(db, name, revision, evidence):
                                            'effective_report': effective_pin, 'upper_bound_source': upper_pin,
                                            'first': first, 'last': last, 'effort': effort})
                         if len(increments) > MAX_INCREMENTS:
-                            return None
+                            return None, {}
+                    elif included and tracked is not None and (name, revision, key) in tracked:
+                        zero_rows.append({'source_scenario': name, 'report_revision': revision,
+                                          'assignment': key, 'effort': 0, 'effective_report': effective_pin})
             revision -= 1
         else:
             if revision:
                 raise RecordError('missing revision in effort history')
+    if not included:
+        raise RecordError('opening evidence revision is absent from effective scenario history')
     if amended or any(balances.values()):
         raise RecordError('effective checkpoints do not reach their opening balances')
-    return list(reversed(increments))
+    trace = {} if cohort_hash is None else {'cohort_sha256': cohort_hash.hexdigest(),
+                                            'zeroed_checkpoints': list(reversed(zero_rows))}
+    return list(reversed(increments)), trace
+
+
+def effort_study(db, name, evidence_revision, calendar_revision, cohort_revision=None, tracked=None):
+    revision, evidence = load(db, name, evidence_revision)
+    _, calendar = load(db, name, calendar_revision)
+    increments, trace = report_increments(db, name, revision, evidence, cohort_revision, tracked)
+    study = {'status': 'scope_limit'} if increments is None else reconcile(calendar, increments)
+    return {'scenario': name, 'revision': revision, 'calendar_revision': calendar_revision,
+            'workers': int(calendar['workers']), 'role_caps': calendar['role_caps'],
+            'outages': calendar['outages'], 'increment_limit': MAX_INCREMENTS, **study, **trace}
 
 
 def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
         return initialize(args)
-    with transaction(args.database, args.command in (*MUTATIONS, 'fork', 'adopt-date')) as db:
+    case_write = args.command == 'effort-case' and args.case_action in ('open', 'close', 'withdraw')
+    with transaction(args.database, case_write or args.command in (*MUTATIONS, 'fork', 'adopt-date')) as db:
         if args.command == 'handoff':
             return handoff(db, args)
         if args.command == 'list':
@@ -343,14 +370,13 @@ def run(args):
                               'GROUP BY scenario ORDER BY scenario')
             return {'scenarios': [dict(row) for row in rows]}
         name = args.scenario
-        revision, state = load(db, name, getattr(args, 'revision', None))
         if args.command == 'effort-reconciliation':
-            calendar_revision, calendar = load(db, name, args.calendar_revision)
-            increments = report_increments(db, name, revision, state)
-            study = ({'status': 'scope_limit'} if increments is None else reconcile(calendar, increments))
-            return {'scenario': name, 'revision': revision, 'calendar_revision': calendar_revision,
-                    'workers': int(calendar['workers']), 'role_caps': calendar['role_caps'],
-                    'outages': calendar['outages'], 'increment_limit': MAX_INCREMENTS, **study}
+            return effort_study(db, name, args.revision, args.calendar_revision)
+        revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command == 'effort-case':
+            def study(evidence_revision, calendar_revision, cohort_revision, tracked=frozenset()):
+                return effort_study(db, name, evidence_revision, calendar_revision, cohort_revision, tracked)
+            return effort_cases.run(db, args, revision, study)
         if args.command == 'commitment-outcomes':
             anchor, committed = load(db, name, args.commitment_revision)
             changes, reset = outcome_history(db, name, anchor, revision)
@@ -407,7 +433,8 @@ def run(args):
             detail.update(observe(state, record, amend=args.command == 'amend'))
             detail['source_sha256'] = source_digest
             # A 2.0 reader must reject this workspace rather than ignore recorded work.
-            db.execute(f'PRAGMA user_version={OBSERVATION_FORMAT}')
+            if db.execute('PRAGMA user_version').fetchone()[0] == LEGACY_FORMAT:
+                db.execute(f'PRAGMA user_version={OBSERVATION_FORMAT}')
         else:
             change(state, args)
             for key in original_accepted - set(state['accepted']):
@@ -425,6 +452,7 @@ def parser():
     result.add_argument('--scenario', default='baseline', help='scenario name (default: baseline)')
     commands = result.add_subparsers(dest='command', required=True)
     names = {
+        'effort-case': 'open, review and resolve a collective effort discrepancy',
         'effort-reconciliation': 'check recorded work against one pinned staffing calendar',
         'commitment-outcomes': 'compare pinned outstanding commitments with subsequent recorded work',
         'review-date': 'check a pinned fork date against the destination scenario',
@@ -453,6 +481,7 @@ def parser():
         'restore': 'restore an earlier revision as a new auditable decision',
     }
     sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
+    effort_cases.arguments(sub['effort-case'])
     sub['effort-reconciliation'].add_argument('--revision', type=int, required=True, help='evidence revision')
     sub['effort-reconciliation'].add_argument('--calendar-revision', type=int, required=True)
     sub['commitment-outcomes'].add_argument('--commitment-revision', type=int, required=True)
