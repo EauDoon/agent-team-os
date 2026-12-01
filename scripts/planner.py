@@ -16,6 +16,7 @@ from pathlib import Path
 if __package__:
     from .author import write_new_text
     from .check import MAX_BYTES, load_json_snapshot
+    from .effort_reconciliation import MAX_INCREMENTS, reconcile
     from .commitment_outcomes import commitment_outcomes
     from . import review_handoff
     from .deadline_check import deadline_check, settled_target
@@ -26,6 +27,7 @@ if __package__:
 else:
     from author import write_new_text
     from check import MAX_BYTES, load_json_snapshot
+    from effort_reconciliation import MAX_INCREMENTS, reconcile
     from commitment_outcomes import commitment_outcomes
     import review_handoff
     from deadline_check import deadline_check, settled_target
@@ -247,6 +249,88 @@ def outcome_history(db, name, anchor, evidence):
     return changes, None
 
 
+def report_increments(db, name, revision, evidence):
+    """Recover effective historical checkpoints, including work inherited by forks."""
+    increments = []
+    amended = {}
+    latest_finish = {}
+    balances = {key: row['spent'] for key, row in evidence.get('observations', {}).items()}
+    visited = {name}
+    while revision:
+        rows = db.execute('SELECT revision, operation, detail FROM revisions WHERE scenario=? '
+                          'AND revision<=? ORDER BY revision DESC', (name, revision))
+        for row in rows:
+            if row['revision'] != revision:
+                raise RecordError('missing revision in effort history')
+            operation = row['operation']
+            if operation in ('restore', 'fork'):
+                detail = json.loads(row['detail'])
+                target = detail['from_revision']
+                parent = name if operation == 'restore' else scenario_name(detail['from_scenario'])
+                if (type(target) is not int or target < 1 or
+                        (operation == 'restore' and target >= revision) or
+                        (operation == 'fork' and (revision != 1 or parent in visited))):
+                    raise RecordError('invalid origin in effort history')
+                _, snapshot = load(db, name, revision)
+                _, origin = load(db, parent, target)
+                if encode(snapshot) != encode(origin):
+                    raise RecordError('effort history origin differs from stored snapshot')
+                visited.add(parent)
+                name, revision = parent, target
+                break
+            if operation in ('amend', 'observe'):
+                _, state = load(db, name, revision)
+                _, before = load(db, name, revision - 1)
+                previous = before.get('observations', {})
+                observed = state['observations']
+                detail = json.loads(row['detail'])
+                declared = {item['id'] for item in detail['assignments']}
+                changed = {key for key in observed if observed[key] != previous.get(key)}
+                if len(declared) != len(detail['assignments']) or not changed <= declared:
+                    raise RecordError('checkpoint entries disagree with stored observations')
+                items = {item['id']: item for item in state['plan']['assignments']}
+                for item in detail['assignments']:
+                    key = item['id']
+                    obs = observed[key]
+                    if (obs['through_wave'] != detail['through_wave'] or obs['spent'] != item['spent']
+                            or obs['remaining'] != item['remaining'] or
+                            ('completed_wave' in item and obs['completed_wave'] != item['completed_wave'])):
+                        raise RecordError('checkpoint entry differs from stored observation')
+                    pin = {'scenario': name, 'revision': revision}
+                    if operation == 'amend':
+                        amended.setdefault(key, (obs, pin))
+                        continue
+                    obs, effective_pin = amended.pop(key, (obs, pin))
+                    last = obs['through_wave']
+                    if obs['remaining'] == 0:
+                        last = obs['completed_wave'] or obs['completed_by_wave']
+                    upper_pin = effective_pin
+                    if key in latest_finish and latest_finish[key][0] < last:
+                        last, upper_pin = latest_finish[key]
+                    latest_finish[key] = last, upper_pin
+                    if balances.get(key, 0) != obs['spent']:
+                        raise RecordError('effective checkpoint balances do not reconcile')
+                    balances[key] = obs['previous_spent']
+                    effort = obs['spent'] - obs['previous_spent']
+                    if effort:
+                        parents = items[key]['depends_on']
+                        accepted = state.get('accepted_wave', {})
+                        first = 1 + max([obs['previous_wave']] + [accepted.get(k, 0) for k in parents])
+                        increments.append({'assignment': key, 'role': items[key]['brief']['role'],
+                                           'source_scenario': name, 'report_revision': revision,
+                                           'effective_report': effective_pin, 'upper_bound_source': upper_pin,
+                                           'first': first, 'last': last, 'effort': effort})
+                        if len(increments) > MAX_INCREMENTS:
+                            return None
+            revision -= 1
+        else:
+            if revision:
+                raise RecordError('missing revision in effort history')
+    if amended or any(balances.values()):
+        raise RecordError('effective checkpoints do not reach their opening balances')
+    return list(reversed(increments))
+
+
 def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
@@ -260,6 +344,13 @@ def run(args):
             return {'scenarios': [dict(row) for row in rows]}
         name = args.scenario
         revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command == 'effort-reconciliation':
+            calendar_revision, calendar = load(db, name, args.calendar_revision)
+            increments = report_increments(db, name, revision, state)
+            study = ({'status': 'scope_limit'} if increments is None else reconcile(calendar, increments))
+            return {'scenario': name, 'revision': revision, 'calendar_revision': calendar_revision,
+                    'workers': int(calendar['workers']), 'role_caps': calendar['role_caps'],
+                    'outages': calendar['outages'], 'increment_limit': MAX_INCREMENTS, **study}
         if args.command == 'commitment-outcomes':
             anchor, committed = load(db, name, args.commitment_revision)
             changes, reset = outcome_history(db, name, anchor, revision)
@@ -334,6 +425,7 @@ def parser():
     result.add_argument('--scenario', default='baseline', help='scenario name (default: baseline)')
     commands = result.add_subparsers(dest='command', required=True)
     names = {
+        'effort-reconciliation': 'check recorded work against one pinned staffing calendar',
         'commitment-outcomes': 'compare pinned outstanding commitments with subsequent recorded work',
         'review-date': 'check a pinned fork date against the destination scenario',
         'adopt-date': 'record one checked date from a direct fork on the guarded destination',
@@ -361,6 +453,8 @@ def parser():
         'restore': 'restore an earlier revision as a new auditable decision',
     }
     sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
+    sub['effort-reconciliation'].add_argument('--revision', type=int, required=True, help='evidence revision')
+    sub['effort-reconciliation'].add_argument('--calendar-revision', type=int, required=True)
     sub['commitment-outcomes'].add_argument('--commitment-revision', type=int, required=True)
     sub['commitment-outcomes'].add_argument('--revision', type=int, required=True,
                                              help='pinned evidence revision in this scenario')
