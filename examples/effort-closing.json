@@ -1,0 +1,7 @@
+{
+  "through_wave": 3,
+  "assignments": [
+    {"id": "approval", "spent": 2, "remaining": 1},
+    {"id": "build", "spent": 2, "remaining": 1}
+  ]
+}
