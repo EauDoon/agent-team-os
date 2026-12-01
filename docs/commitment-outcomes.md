@@ -1,0 +1,47 @@
+# Which commitments did the team meet?
+
+Freeze the outstanding due dates at a saved revision, then ask what later **recorded work** establishes about them. A schedule can show a viable plan before work starts. Its finish waves cannot establish what happened. Moving or clearing today's deadlines leaves the original cohort intact.
+
+## Replay a revised commitment
+
+From a checkout or extracted kit, run the first command block of the [date adoption guide](date-adoption.md) on a fresh database. Stop after the history read, with `baseline` at revision 7. It commits to approval at wave 1, review at 3 and build at 5. Later the operator changes the review deadline and removes the build deadline.
+
+```sh
+python3 scripts/planner.py review.sqlite deadline review 6 --expect 7 --actor lead --reason "Revise current review date"
+python3 scripts/planner.py review.sqlite clear-deadline build --expect 8 --actor lead --reason "Remove current build deadline"
+python3 scripts/planner.py review.sqlite accept criteria --expect 9 --actor lead --reason "Accept prerequisite"
+python3 scripts/planner.py review.sqlite observe examples/commitment-progress.json --expect 10 --actor lead --reason "Record observed completion dates"
+python3 scripts/planner.py review.sqlite commitment-outcomes --commitment-revision 7 --revision 11
+```
+
+| Task | Committed due | Current due | Recorded finish | Verdict |
+| --- | --- | --- | --- | --- |
+| approval | 1 | 1 | 1 | Met |
+| build | 5 | cleared | 5 | Met |
+| review | 3 | 6 | 4 | Missed by one wave |
+
+The current review deadline gives an on-time result. The retrospective uses the due date saved at revision 7. Every row includes the two dates, evidence basis and lower and upper bounds on delay. Acceptance and its recorded wave are shown separately. Work reports are operator evidence with the [observation rules](observed-work.md). Neither a staffing plan nor this report verifies delivery outside the workspace.
+
+## Correct evidence and recover
+
+The first record includes an exact review finish. The second record corrects it to a completion reported by wave 5 with its exact wave unknown.
+
+```sh
+python3 scripts/planner.py review.sqlite amend examples/commitment-correction.json --expect 11 --actor lead --reason "Withdraw unverified exact review wave"
+python3 scripts/planner.py review.sqlite commitment-outcomes --commitment-revision 7 --revision 12
+python3 scripts/planner.py review.sqlite commitment-outcomes --commitment-revision 7 --revision 11
+python3 scripts/planner.py review.sqlite restore 11 --expect 12 --actor lead --reason "Recover exact-evidence exercise"
+python3 scripts/planner.py review.sqlite commitment-outcomes --commitment-revision 7 --revision 13
+```
+
+At revision 12 the possible review finish is wave 1 through 5 and the original due date is 3. The possible delay is zero to two waves, so the verdict is indeterminate. The earlier pinned review still reports one wave late. Revision 13 recovers that evidence. The outcome command opens the database read-only and requires both revisions from the same scenario.
+
+## Assess the evidence
+
+- The cohort includes each outstanding dated assignment at the commitment revision. Work already accepted or reported complete there is excluded. Later-added deadlines stay outside the cohort. A changed date appears in `current_due`.
+- An exact completion establishes one finish wave. A bounded completion meets a deadline when its latest possible finish is on or before the due wave. It misses when its earliest possible finish is later. A straddling interval leaves the result indeterminate.
+- A task-specific report that work remained at the end of its due wave or later establishes a miss with an open upper delay bound. An earlier unfinished report, an acceptance decision alone, or advancement of the global calendar cannot establish completion by the due date. A missing bound is returned as JSON `null`.
+- A changed prerequisite or retracted output in the task's original dependency chain makes the original delivery ambiguous. An ordinary later report that reopens a completed output or adds effort after completion also breaks continuity. The result identifies the first effective break. A fresh report about replacement work cannot grade the original commitment. To inspect the evidence before rework, pin that earlier revision. An explicit amendment corrects the latest report at its original wave.
+- Restoring a revision discards the bypassed decisions for this calculation. Restoring before the commitment leaves that anchor off the effective history and all its verdicts indeterminate. Other scenarios and later revisions do not contribute. Revision checks and snapshot digests assume a trusted local workspace and do not authenticate operator testimony.
+
+The report gives counts for met, missed and indeterminate commitments. It assigns no score to missing evidence. Comparing two revisions reads their effective local history and the relevant observation snapshots, so long histories take longer than a single-snapshot forecast.
