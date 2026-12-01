@@ -4,10 +4,10 @@ from collections import Counter
 from itertools import combinations
 
 if __package__:
-    from .planning_model import assignments_by_id, forecast, open_holds
+    from .planning_model import assignments_by_id, forecast, open_holds, planning_roles
     from .workflows import RecordError
 else:
-    from planning_model import assignments_by_id, forecast, open_holds
+    from planning_model import assignments_by_id, forecast, open_holds, planning_roles
     from workflows import RecordError
 
 
@@ -233,7 +233,7 @@ def deadline_check(state, role_slot=None):
                                 'transitions': MAX_TRANSITIONS}}
     if role_slot is None:
         return result
-    if role_slot not in {row['brief']['role'] for row in items.values()}:
+    if role_slot not in planning_roles(state):
         raise RecordError('unknown role for deadline counterfactual')
     before = min(state['workers'], state['role_caps'].get(role_slot, state['workers']))
     after = min(state['workers'], before + 1)

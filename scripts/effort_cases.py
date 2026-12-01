@@ -51,7 +51,7 @@ def adjustments(opened, current):
 
 def cases(db, scenario, key=None):
     result = {}
-    if db.execute('PRAGMA user_version').fetchone()[0] != FORMAT:
+    if db.execute('PRAGMA user_version').fetchone()[0] < FORMAT:
         return result
     query = 'SELECT case_key, stage, body, digest FROM effort_case_events WHERE scenario=?'
     params = (scenario,)
@@ -75,14 +75,18 @@ def cases(db, scenario, key=None):
     return result
 
 
+def ensure_schema(db):
+    if db.execute('PRAGMA user_version').fetchone()[0] < FORMAT:
+        db.execute(SCHEMA)
+        db.execute(f'PRAGMA user_version={FORMAT}')
+
+
 def append(db, args, head, status, **fields):
     actor = short_text(args.actor, 'actor')
     reason = short_text(args.reason, 'reason')
     event = dict(scenario=args.scenario, key=args.key, status=status, actor=actor, reason=reason,
                  plan_revision=head, recorded=datetime.now(timezone.utc).isoformat(), **fields)
-    if db.execute('PRAGMA user_version').fetchone()[0] != FORMAT:
-        db.execute(SCHEMA)
-        db.execute(f'PRAGMA user_version={FORMAT}')
+    ensure_schema(db)
     body = encoded(event)
     db.execute('INSERT INTO effort_case_events VALUES (?,?,?,?,?)',
                (args.scenario, args.key, 0 if status == 'open' else 1, body, checksum(body)))
