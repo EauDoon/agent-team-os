@@ -205,6 +205,12 @@ def assess(state, items, due, required, cutoff, report, known_witness=None):
     return {**result, **search(state, items, due, effort, cutoff)}
 
 
+def settled_target(state, key):
+    observation = state.get('observations', {}).get(key)
+    return key in state['accepted'] or bool(observation and observation['remaining'] == 0
+                                            and not observation['needs_recheck'])
+
+
 def deadline_check(state, role_slot=None):
     # Original wire plans allow integral JSON numbers such as 2.0 for staffing.
     state = {**state, 'workers': int(state['workers'])}
@@ -215,8 +221,7 @@ def deadline_check(state, role_slot=None):
     due = {}
     for key, deadline in sorted(state['deadlines'].items()):
         row = report['assignments'][key]
-        obs = row['observed']
-        if key in state['accepted'] or (obs and obs['remaining'] == 0 and not obs['needs_recheck']):
+        if settled_target(state, key):
             settled[key] = {field: row[field] for field in ('deadline', 'finish', 'late_by_min', 'late_by_max')}
         else:
             due[key] = deadline
