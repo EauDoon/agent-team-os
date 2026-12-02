@@ -211,6 +211,90 @@ class PlannerCLI(unittest.TestCase):
         self.input.write_text(json.dumps({'through_wave': wave, 'assignments': rows}), encoding='utf-8')
         return self.edit(rev, 'amend' if amend else 'observe', self.input, ok=ok, scenario=scenario)
 
+    def test_collective_signoff_pins_evidence_and_releases_only_dependency_ready_children(self):
+        self.edit(1, 'depend', 'build', '--on', 'memo', '--on', 'spec')
+        self.observe(2, 1, [{'id': 'spec', 'spent': 1, 'remaining': 0, 'completed_wave': 1}])
+        self.observe(3, 3, [{'id': 'memo', 'spent': 1, 'remaining': 0}])
+        review = self.call('review-acceptance', 'spec', 'memo', '--revision', 4)
+        reverse = self.call('review-acceptance', 'memo', 'spec', '--revision', 4)
+        self.assertEqual(review, reverse)
+        self.assertEqual(review['status'], 'ready')
+        self.assertEqual(review['acceptance_wave'], 3)
+        self.assertEqual(review['newly_dependency_ready'], ['build', 'design'])
+        self.assertIsNone(review['items']['memo']['observation']['completed_wave'])
+        self.assertEqual(review['items']['spec']['observation']['completed_wave'], 1)
+        with closing(sqlite3.connect(self.db)) as conn:
+            body, = conn.execute('SELECT snapshot FROM revisions WHERE revision=4').fetchone()
+            format_before, = conn.execute('PRAGMA user_version').fetchone()
+        self.assertEqual(review['snapshot_sha256'], hashlib.sha256(body.encode()).hexdigest())
+        before = json.loads(body)
+        hashes = {}
+        for key, row in before['observations'].items():
+            encoded = json.dumps(row, sort_keys=True, separators=(',', ':')).encode()
+            hashes[key] = hashlib.sha256(encoded).hexdigest()
+            self.assertEqual(review['items'][key]['observation_sha256'], hashes[key])
+
+        self.edit(4, 'accept-batch', 'memo', 'spec', '--review-sha256', review['review_sha256'])
+        with closing(sqlite3.connect(self.db)) as conn:
+            after = json.loads(conn.execute('SELECT snapshot FROM revisions WHERE revision=5').fetchone()[0])
+            self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], format_before)
+        expected = {**before, 'accepted': ['memo', 'spec'], 'accepted_wave': {'memo': 3, 'spec': 3}}
+        self.assertEqual(after, expected)
+        event, = self.call('history', '--limit', 1)['events']
+        self.assertEqual(event['operation'], 'accept')
+        self.assertEqual(event['detail']['observation_sha256'], hashes)
+        self.assertEqual(event['detail']['review_sha256'], review['review_sha256'])
+        portable = self.handoff(4, 5)
+        self.assertTrue(self.review(self.root / 'handoff.json', portable['sha256'])['ok'])
+        self.edit(5, 'restore', 4)
+        self.assertEqual(self.call('show')['forecast']['accepted'], [])
+        self.assertEqual(self.call('review-acceptance', 'spec', 'memo', '--revision', 4), review)
+
+    def test_collective_signoff_rejects_any_blocker_without_partial_approval(self):
+        self.observe(1, 1, [{'id': 'spec', 'spent': 1, 'remaining': 0},
+                            {'id': 'memo', 'spent': 1, 'remaining': 1}])
+        unfinished = self.call('review-acceptance', 'spec', 'memo', '--revision', 2)
+        self.assertEqual(unfinished['items']['memo']['blockers'], ['unfinished'])
+        self.observe(2, 2, [{'id': 'memo', 'spent': 2, 'remaining': 0}])
+        ready = self.call('review-acceptance', 'spec', 'memo', '--revision', 3)
+        self.edit(3, 'open', 'memo', 'memo-hold', '--owner', 'reviewer')
+        source = self.db.read_bytes()
+        blocked = self.call('review-acceptance', 'spec', 'memo', '--revision', 4)
+        self.assertEqual(blocked['status'], 'blocked')
+        self.assertEqual(blocked['newly_dependency_ready'], [])
+        self.assertEqual(blocked['items']['spec']['blockers'], [])
+        self.assertEqual(blocked['items']['memo']['blockers'], ['held'])
+        for revision, pin in ((4, blocked['review_sha256']), (3, ready['review_sha256'])):
+            self.edit(revision, 'accept-batch', 'spec', 'memo', '--review-sha256', pin, ok=False)
+        for targets in [('spec', 'spec'), ('spec',), ('spec', 'absent'), ('spec',) * 65]:
+            self.call('review-acceptance', *targets, '--revision', 4, ok=False)
+        missing = self.call('review-acceptance', 'build', 'design', '--revision', 4)
+        self.assertEqual(missing['items']['build']['unaccepted_prerequisites'], ['spec'])
+        self.assertIn('no_observation', missing['items']['build']['blockers'])
+        self.assertEqual(self.db.read_bytes(), source)
+
+    def test_collective_signoff_digest_scope_concurrent_writes_and_reopened_copy(self):
+        self.observe(1, 2, [{'id': key, 'spent': 1, 'remaining': 0} for key in ('memo', 'spec')])
+        token = self.call('review-acceptance', 'spec', 'memo', '--revision', 2)['review_sha256']
+        self.call('fork', 'other', '--revision', 1, *self.actor)
+        self.observe(1, 2, [{'id': key, 'spent': 1, 'remaining': 0} for key in ('memo', 'spec')],
+                     scenario='other')
+        source = self.db.read_bytes()
+        args = ('accept-batch', 'spec', 'memo', '--review-sha256')
+        self.edit(2, *args, token, scenario='other', ok=False)
+        self.edit(2, *args, '0' * 64, ok=False)
+        self.assertEqual(self.db.read_bytes(), source)
+        command = [sys.executable, str(CLI), str(self.db), *args, token, '--expect', '2', *self.actor]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            runs = list(pool.map(lambda _: subprocess.run(command, capture_output=True, timeout=20), range(2)))
+        self.assertEqual(sorted(row.returncode for row in runs), [0, 1])
+        backup = self.root / 'recovered.sqlite'
+        with closing(sqlite3.connect(self.db)) as conn, closing(sqlite3.connect(backup)) as target:
+            conn.backup(target)
+        self.assertEqual(self.call('history', db=backup), self.call('history'))
+        self.assertEqual(self.call('show', db=backup)['forecast']['accepted'], ['memo', 'spec'])
+        self.assertEqual(self.call('show', db=backup, scenario='other')['forecast']['accepted'], [])
+
     def test_actuals_preserve_original_estimate_and_forecast_only_remaining_waves(self):
         self.edit(1, 'effort', 'build', 4)
         self.edit(2, 'accept', 'spec')

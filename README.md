@@ -54,6 +54,8 @@ When a reconciliation finds a staffing shortfall, [open a local discrepancy case
 
 When a specialist becomes unavailable mid-assignment, [review a checkpoint role transfer](docs/role-transfer.md) and record who takes the remaining work. Earlier reported effort stays with the role that held the assignment at its checkpoint.
 
+When several outputs need one signoff, [review the cohort together](docs/collective-signoff.md). The decision records the observed evidence for every selected output and shows which assignments gain all required prerequisite acceptances.
+
 ## Quick start
 
 The installed Agent Team skill is instruction-only and requires no runtime
