@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 if __package__:
+    from .inspect_records import inspect_plan
     from .author import write_new_text
     from .check import MAX_BYTES, load_json_snapshot
     from .effort_reconciliation import MAX_INCREMENTS, reconcile
@@ -21,10 +22,11 @@ if __package__:
     from . import effort_cases, review_handoff
     from .deadline_check import deadline_check, settled_target
     from .deadline_extension import deadline_extension
-    from .planning_model import change, compare, forecast, initial_state, observe, review_transfer, short_text
+    from .planning_model import change, compare, forecast, initial_state, observe, open_holds, review_transfer, short_text
     from .version import add_version_flag
     from .workflows import RecordError
 else:
+    from inspect_records import inspect_plan
     from author import write_new_text
     from check import MAX_BYTES, load_json_snapshot
     from effort_reconciliation import MAX_INCREMENTS, reconcile
@@ -33,7 +35,7 @@ else:
     import review_handoff
     from deadline_check import deadline_check, settled_target
     from deadline_extension import deadline_extension
-    from planning_model import change, compare, forecast, initial_state, observe, review_transfer, short_text
+    from planning_model import change, compare, forecast, initial_state, observe, open_holds, review_transfer, short_text
     from version import add_version_flag
     from workflows import RecordError
 
@@ -155,6 +157,54 @@ def handoff(db, args):
     review_handoff.verify_document(document)
     write_new_text(args.output, content)
     return {'from_revision': first, 'revision': last, 'frames': len(frames), 'sha256': digest(content)}
+
+
+def review_acceptance(state, name, revision, selected):
+    """Review output evidence and dependency readiness at one immutable snapshot."""
+    cohort = sorted(selected)
+    if not 2 <= len(cohort) <= 64 or len(set(cohort)) != len(cohort):
+        raise RecordError('select 2 to 64 distinct assignments for a collective signoff')
+    tasks = {task['id']: task for task in state['plan']['assignments']}
+    if not set(cohort) <= tasks.keys():
+        raise RecordError('unknown assignment in collective signoff')
+
+    accepted = set(state['accepted'])
+    holds = sorted(open_holds(state))
+    before = inspect_plan(state['plan'], sorted(accepted), blocked=holds)
+    held = set(before['blocked']) | set(before['blocked_dependents'])
+    items = {}
+    for key in cohort:
+        task = tasks[key]
+        observation = state.get('observations', {}).get(key)
+        missing = sorted(set(task['depends_on']) - accepted)
+        blockers = []
+        if key in accepted:
+            blockers.append('already_accepted')
+        if key in held:
+            blockers.append('held')
+        if missing:
+            blockers.append('unaccepted_prerequisites')
+        if observation is None:
+            blockers.append('no_observation')
+        else:
+            if observation['remaining']:
+                blockers.append('unfinished')
+            if observation['needs_recheck']:
+                blockers.append('needs_recheck')
+        items[key] = {'output': task['output'], 'output_contract': task['brief']['output_contract'],
+                      'evidence_required': task['brief']['evidence'], 'observation': observation,
+                      'observation_sha256': digest(encode(observation)) if observation else None,
+                      'unaccepted_prerequisites': missing, 'blockers': blockers}
+
+    ready = all(not item['blockers'] for item in items.values())
+    released = []
+    if ready:
+        after = inspect_plan(state['plan'], sorted(accepted | set(cohort)), blocked=holds)
+        released = sorted(set(after['ready']) - set(before['ready']))
+    review = {'scenario': name, 'reviewed_revision': revision, 'snapshot_sha256': digest(encode(state)),
+              'acceptance_wave': state.get('through_wave', 0), 'items': items,
+              'newly_dependency_ready': released, 'status': 'ready' if ready else 'blocked'}
+    return {**review, 'review_sha256': digest(encode(review))}
 
 
 def review_date(db, args, revision, destination):
@@ -366,7 +416,7 @@ def run(args):
     if args.command == 'init':
         return initialize(args)
     case_write = args.command == 'effort-case' and args.case_action in ('open', 'close', 'withdraw')
-    with transaction(args.database, case_write or args.command in (*MUTATIONS, 'fork', 'adopt-date', 'transfer-role')) as db:
+    with transaction(args.database, case_write or args.command in (*MUTATIONS, 'fork', 'adopt-date', 'transfer-role', 'accept-batch')) as db:
         if args.command == 'handoff':
             return handoff(db, args)
         if args.command == 'list':
@@ -377,6 +427,24 @@ def run(args):
         if args.command == 'effort-reconciliation':
             return effort_study(db, name, args.revision, args.calendar_revision)
         revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command in ('review-acceptance', 'accept-batch'):
+            if args.command == 'accept-batch' and args.expect != revision:
+                raise RecordError('stale revision; review the current signoff cohort')
+            review = review_acceptance(state, name, revision, args.assignments)
+            if args.command == 'review-acceptance':
+                return review
+            if review['status'] != 'ready':
+                raise RecordError('collective signoff blocked; inspect the pinned acceptance review')
+            if review['review_sha256'] != args.review_sha256:
+                raise RecordError('acceptance review digest does not match this scenario, revision and cohort')
+            cohort = sorted(review['items'])
+            state['accepted'] = sorted(set(state['accepted']) | set(cohort))
+            state.setdefault('accepted_wave', {}).update(dict.fromkeys(cohort, review['acceptance_wave']))
+            detail = {'decision': 'accept-batch', 'reviewed_revision': revision,
+                      'snapshot_sha256': review['snapshot_sha256'], 'review_sha256': review['review_sha256'],
+                      'acceptance_wave': review['acceptance_wave'], 'newly_dependency_ready': review['newly_dependency_ready'],
+                      'observation_sha256': {key: item['observation_sha256'] for key, item in review['items'].items()}}
+            return append(db, name, revision + 1, args, state, detail, operation='accept')
         if args.command in ('review-transfer', 'transfer-role'):
             if args.command == 'transfer-role' and args.expect != revision:
                 raise RecordError('stale revision; review the latest scenario before transferring work')
@@ -472,6 +540,8 @@ def parser():
     result.add_argument('--scenario', default='baseline', help='scenario name (default: baseline)')
     commands = result.add_subparsers(dest='command', required=True)
     names = {
+        'review-acceptance': 'review a cohort of observed outputs and their dependency gates',
+        'accept-batch': 'sign off every reviewed output in a single decision',
         'review-transfer': 'review moving an unfinished assignment to another roster role',
         'transfer-role': 'move remaining work after its latest observed checkpoint',
         'effort-case': 'open, review and resolve a collective effort discrepancy',
@@ -503,6 +573,10 @@ def parser():
         'restore': 'restore an earlier revision as a new auditable decision',
     }
     sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
+    for key in ('review-acceptance', 'accept-batch'):
+        sub[key].add_argument('assignments', nargs='+', help='2 to 64 distinct output assignment IDs')
+    sub['review-acceptance'].add_argument('--revision', type=int, required=True, help='pinned planning revision')
+    sub['accept-batch'].add_argument('--review-sha256', required=True, help='digest of the ready cohort review')
     for key in ('review-transfer', 'transfer-role'):
         sub[key].add_argument('assignment')
         sub[key].add_argument('--to', required=True, help='incoming roster role')
@@ -529,10 +603,10 @@ def parser():
     sub['init'].add_argument('plan', type=Path)
     for key in ('observe', 'amend'):
         sub[key].add_argument('record', type=Path)
-    for key in (*MUTATIONS, 'init', 'fork', 'adopt-date', 'transfer-role'):
+    for key in (*MUTATIONS, 'init', 'fork', 'adopt-date', 'transfer-role', 'accept-batch'):
         sub[key].add_argument('--actor', required=True, help='operator recording the decision')
         sub[key].add_argument('--reason', required=True, help='reason for the decision')
-    for key in (*MUTATIONS, 'adopt-date', 'transfer-role'):
+    for key in (*MUTATIONS, 'adopt-date', 'transfer-role', 'accept-batch'):
         sub[key].add_argument('--expect', type=int, required=True, help='expected current scenario revision')
     for key in ('show', 'history', 'compare', 'fork', 'review-date'):
         sub[key].add_argument('--revision', type=int, required=key == 'fork', help='source scenario revision')
