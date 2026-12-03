@@ -295,6 +295,141 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(self.call('show', db=backup)['forecast']['accepted'], ['memo', 'spec'])
         self.assertEqual(self.call('show', db=backup, scenario='other')['forecast']['accepted'], [])
 
+    def signoff(self, revision, *members, scenario='baseline'):
+        report = self.call('review-acceptance', *members, '--revision', revision, scenario=scenario)
+        return self.edit(revision, 'accept-batch', *members, '--review-sha256', report['review_sha256'],
+                         scenario=scenario)
+
+    def test_recall_selectively_preserves_independent_approval_and_later_planning(self):
+        self.edit(1, 'depend', 'design')
+        self.observe(2, 2, [{'id': key, 'spent': 1, 'remaining': 0} for key in ('design', 'spec')])
+        self.signoff(3, 'design', 'spec')
+        self.observe(4, 4, [{'id': key, 'spent': 1, 'remaining': 0} for key in ('memo', 'build')])
+        self.signoff(5, 'memo', 'build')
+        self.edit(6, 'accept', 'review')
+        self.edit(7, 'deadline', 'memo', 9)
+        self.edit(8, 'staff', 'Maker', 0)
+        review = self.call('review-recall', 4, '--revision', 9)
+        self.assertEqual(review['status'], 'ready')
+        self.assertEqual(review['cohort'], ['design', 'spec'])
+        removed = ['build', 'design', 'review', 'spec']
+        self.assertEqual(review['acceptances_removed'], removed)
+        self.assertEqual(review['observations_to_recheck'], ['build', 'design', 'spec'])
+        original = self.db.read_bytes()
+        self.edit(9, 'recall-signoff', 4, '--review-sha256', '0' * 64, ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+        self.edit(9, 'recall-signoff', 4, '--review-sha256', review['review_sha256'])
+        with closing(sqlite3.connect(self.db)) as conn:
+            rows = conn.execute('SELECT snapshot FROM revisions WHERE revision IN (9,10) ORDER BY revision')
+            before, after = [json.loads(row[0]) for row in rows]
+            self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 5)
+        expected = copy.deepcopy(before)
+        expected['accepted'] = ['memo']
+        for key in removed:
+            del expected['accepted_wave'][key]
+            if key in expected['observations']:
+                expected['observations'][key]['needs_recheck'] = True
+        self.assertEqual(after, expected)
+        self.assertEqual(self.call('history', '--limit', 1)['events'][0]['detail'],
+                         {k: v for k, v in review.items() if k != 'ok'})
+        result = self.handoff(9, 10)
+        wire = self.root / 'handoff.json'
+        doc = json.loads(wire.read_bytes())
+        self.assertTrue(doc['format'].endswith('/v3'))
+        self.assertEqual(doc['frames'][1]['recalled_tasks'], [2, 5])
+        self.assertTrue(self.review(wire, result['sha256'])['ok'])
+        # A nonbinding calendar change keeps this forecast digest, but violates the recall transition.
+        doc['frames'][1]['inputs']['workers'] += 1
+        wire.write_text(json.dumps(doc), encoding='utf-8')
+        self.review(wire, hashlib.sha256(wire.read_bytes()).hexdigest(), ok=False)
+        self.edit(10, 'restore', 9)
+        self.assertEqual(self.call('review-recall', 4, '--revision', 11)['status'], 'ready')
+
+    def test_recall_traces_same_wave_reapproval_discarded_and_inherited_decisions(self):
+        reports = [{'id': key, 'spent': 1, 'remaining': 0} for key in ('memo', 'spec')]
+        self.observe(1, 1, reports)
+        self.signoff(2, 'memo', 'spec')
+        self.call('fork', 'child', '--revision', 3, *self.actor)
+        self.call('fork', 'nested', '--revision', 1, *self.actor, scenario='child')
+        inquiry = ('review-recall', 3, '--source-scenario', 'baseline')
+        self.assertEqual(self.call(*inquiry, '--revision', 1, scenario='nested')['status'], 'ready')
+        self.edit(3, 'retract', 'memo')
+        self.observe(4, 1, [reports[0]])
+        self.edit(5, 'accept', 'memo')
+        live = self.call('show')['forecast']['assignments']
+        old = self.call('show', '--revision', 3)['forecast']['assignments']
+        self.assertEqual(live['memo']['accepted_wave'], old['memo']['accepted_wave'])
+        refused = self.call(*inquiry, '--revision', 6)
+        self.assertEqual((refused['status'], refused['superseded_members']), ('superseded', ['memo']))
+        stable = self.db.read_bytes()
+        self.edit(6, 'recall-signoff', 3, '--review-sha256', refused['review_sha256'], ok=False)
+        self.assertEqual(self.db.read_bytes(), stable)
+        self.edit(6, 'restore', 3)
+        self.assertEqual(self.call(*inquiry, '--revision', 7)['status'], 'ready')
+        self.edit(7, 'restore', 2)
+        self.signoff(8, 'memo', 'spec')
+        self.assertEqual(self.call(*inquiry, '--revision', 9)['status'], 'outside_lineage')
+        self.assertEqual(self.call('review-recall', 9, '--revision', 1, '--source-scenario', 'baseline',
+                                   scenario='nested')['status'], 'outside_lineage')
+
+    def test_recall_checks_source_receipt_and_competing_commits_reopen_once(self):
+        self.edit(1, 'deadline', 'spec', 5)
+        self.observe(2, 2, [{'id': key, 'spent': 1, 'remaining': 0} for key in ('spec', 'memo')])
+        self.signoff(3, 'spec', 'memo')
+        token = self.call('review-recall', 4, '--revision', 4)['review_sha256']
+        damaged = self.root / 'altered-receipt.sqlite'
+        with closing(sqlite3.connect(self.db)) as source, closing(sqlite3.connect(damaged)) as target:
+            source.backup(target)
+            event = json.loads(target.execute('SELECT detail FROM revisions WHERE revision=4').fetchone()[0])
+            event['observation_sha256']['spec'] = '0' * 64
+            target.execute('UPDATE revisions SET detail=? WHERE revision=4', (json.dumps(event),))
+            target.commit()
+        stable = damaged.read_bytes()
+        self.call('recall-signoff', 4, '--expect', 4, '--review-sha256', token, *self.actor,
+                  db=damaged, ok=False)
+        self.assertEqual(stable, damaged.read_bytes())
+        command = [sys.executable, str(CLI), str(self.db), 'recall-signoff', '4', '--expect', '4',
+                   '--review-sha256', token, *self.actor]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = list(pool.map(lambda _: subprocess.run(command, capture_output=True, timeout=20), range(2)))
+        self.assertEqual(sorted(result.returncode for result in attempts), [0, 1])
+        backup = self.root / 'reopened.sqlite'
+        with closing(sqlite3.connect(self.db)) as source, closing(sqlite3.connect(backup)) as target:
+            source.backup(target)
+        outcomes = self.call('commitment-outcomes', '--commitment-revision', 2, '--revision', 5, db=backup)
+        self.assertEqual(outcomes['assignments']['spec']['event']['operation'], 'recall-signoff')
+        self.assertEqual(self.call('history', db=backup), self.call('history'))
+        self.assertEqual(self.call('show', db=backup)['forecast']['accepted'], [])
+
+    def test_recall_receipt_and_effect_are_rechecked_by_retrospective_and_export(self):
+        self.edit(1, 'deadline', 'spec', 5)
+        self.observe(2, 2, [{'id': key, 'spent': 1, 'remaining': 0} for key in ('spec', 'memo')])
+        self.signoff(3, 'memo', 'spec')
+        token = self.call('review-recall', 4, '--revision', 4)['review_sha256']
+        self.edit(4, 'recall-signoff', 4, '--review-sha256', token)
+        for name, bad_receipt in [('incorrect-members', True), ('incorrect-effect', False)]:
+            altered = self.root / (name + '.sqlite')
+            with closing(sqlite3.connect(self.db)) as source, closing(sqlite3.connect(altered)) as dest:
+                source.backup(dest)
+                if bad_receipt:
+                    detail = json.loads(dest.execute('SELECT detail FROM revisions WHERE revision=5').fetchone()[0])
+                    detail['cohort'] = ['memo', 'design']
+                    dest.execute('UPDATE revisions SET detail=? WHERE revision=5', (json.dumps(detail),))
+                else:
+                    body = json.loads(dest.execute('SELECT snapshot FROM revisions WHERE revision=5').fetchone()[0])
+                    body['deadlines']['spec'] = 6
+                    raw = json.dumps(body, sort_keys=True, separators=(',', ':'))
+                    dest.execute('UPDATE revisions SET snapshot=?,digest=? WHERE revision=5',
+                                 (raw, hashlib.sha256(raw.encode()).hexdigest()))
+                dest.commit()
+            saved = altered.read_bytes()
+            error = self.call('commitment-outcomes', '--commitment-revision', 2, '--revision', 5,
+                              db=altered, ok=False)
+            self.assertIn('recall', error['reason'])
+            self.handoff(5, 5, name + '.json', db=altered, ok=False)
+            self.assertFalse((self.root / (name + '.json')).exists())
+            self.assertEqual(altered.read_bytes(), saved)
+
     def test_actuals_preserve_original_estimate_and_forecast_only_remaining_waves(self):
         self.edit(1, 'effort', 'build', 4)
         self.edit(2, 'accept', 'spec')
