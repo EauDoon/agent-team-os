@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 if __package__:
-    from .inspect_records import inspect_plan
+    from .inspect_records import downstream, inspect_plan
     from .author import write_new_text
     from .check import MAX_BYTES, load_json_snapshot
     from .effort_reconciliation import MAX_INCREMENTS, reconcile
@@ -22,11 +22,12 @@ if __package__:
     from . import effort_cases, review_handoff
     from .deadline_check import deadline_check, settled_target
     from .deadline_extension import deadline_extension
-    from .planning_model import change, compare, forecast, initial_state, observe, open_holds, review_transfer, short_text
+    from .planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
+                                 observe, open_holds, review_transfer, short_text)
     from .version import add_version_flag
     from .workflows import RecordError
 else:
-    from inspect_records import inspect_plan
+    from inspect_records import downstream, inspect_plan
     from author import write_new_text
     from check import MAX_BYTES, load_json_snapshot
     from effort_reconciliation import MAX_INCREMENTS, reconcile
@@ -35,7 +36,8 @@ else:
     import review_handoff
     from deadline_check import deadline_check, settled_target
     from deadline_extension import deadline_extension
-    from planning_model import change, compare, forecast, initial_state, observe, open_holds, review_transfer, short_text
+    from planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
+                                 observe, open_holds, review_transfer, short_text)
     from version import add_version_flag
     from workflows import RecordError
 
@@ -44,6 +46,7 @@ APP_ID = 0x41545032
 LEGACY_FORMAT = 1
 OBSERVATION_FORMAT = 2
 ROLE_TRANSFER_FORMAT = 4
+RECALL_FORMAT = 5
 SCHEMA = """CREATE TABLE revisions (
     scenario TEXT NOT NULL, revision INTEGER NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL,
     operation TEXT NOT NULL, detail TEXT NOT NULL, recorded TEXT NOT NULL, digest TEXT NOT NULL,
@@ -105,7 +108,7 @@ def transaction(path, write):
         db.execute('PRAGMA trusted_schema=OFF')
         db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         if (db.execute('PRAGMA application_id').fetchone()[0] != APP_ID or
-                db.execute('PRAGMA user_version').fetchone()[0] not in (LEGACY_FORMAT, OBSERVATION_FORMAT, effort_cases.FORMAT, ROLE_TRANSFER_FORMAT)):
+                db.execute('PRAGMA user_version').fetchone()[0] not in (LEGACY_FORMAT, OBSERVATION_FORMAT, effort_cases.FORMAT, ROLE_TRANSFER_FORMAT, RECALL_FORMAT)):
             raise RecordError('unrecognized planning workspace format')
         yield db
         db.commit()
@@ -132,7 +135,7 @@ def handoff(db, args):
     first, last = args.from_revision, args.revision
     if not 1 <= first <= last < 2**63 or last - first >= review_handoff.MAX_FRAMES:
         raise RecordError('select 1 to 16 contiguous positive revisions')
-    rows = db.execute('SELECT revision, operation, snapshot, digest FROM revisions '
+    rows = db.execute('SELECT revision, operation, detail, snapshot, digest FROM revisions '
                       'WHERE scenario=? AND revision BETWEEN ? AND ? ORDER BY revision',
                       (args.scenario, first, last))
     frames = []
@@ -141,12 +144,17 @@ def handoff(db, args):
         if digest(row['snapshot']) != row['digest']:
             raise RecordError('stored snapshot checksum mismatch')
         state = json.loads(row['snapshot'])
-        if 'role_catalog' in state:
+        if 'role_catalog' in state and format_name != review_handoff.RECALL_FORMAT:
             format_name = review_handoff.TRANSFER_FORMAT
         expected = review_handoff.result_view(forecast(state))
-        frames.append({'revision': row['revision'], 'decision': row['operation'],
-                       'inputs': review_handoff.project(state),
-                       'forecast_sha256': digest(encode(expected))})
+        frame = {'revision': row['revision'], 'decision': row['operation'],
+                 'inputs': review_handoff.project(state), 'forecast_sha256': digest(encode(expected))}
+        if row['operation'] == 'recall-signoff':
+            format_name = review_handoff.RECALL_FORMAT
+            aliases = {item['assignment']: item['task'] for item in review_handoff.alias_map(state)['tasks']}
+            cohort = checked_recall(db, args.scenario, row['revision'], json.loads(row['detail']), state)
+            frame['recalled_tasks'] = sorted(aliases[key] for key in cohort)
+        frames.append(frame)
     if len(frames) != last - first + 1:
         raise RecordError('selected scenario or revision range is incomplete')
     document = {'format': format_name, 'frames': frames}
@@ -205,6 +213,99 @@ def review_acceptance(state, name, revision, selected):
               'acceptance_wave': state.get('through_wave', 0), 'items': items,
               'newly_dependency_ready': released, 'status': 'ready' if ready else 'blocked'}
     return {**review, 'review_sha256': digest(encode(review))}
+
+
+def apply_signoff(state, review):
+    cohort = sorted(review['items'])
+    state['accepted'] = sorted(set(state['accepted']) | set(cohort))
+    state.setdefault('accepted_wave', {}).update(dict.fromkeys(cohort, review['acceptance_wave']))
+    detail = {'decision': 'accept-batch', 'reviewed_revision': review['reviewed_revision'],
+              'snapshot_sha256': review['snapshot_sha256'], 'review_sha256': review['review_sha256'],
+              'acceptance_wave': review['acceptance_wave'], 'newly_dependency_ready': review['newly_dependency_ready'],
+              'observation_sha256': {key: item['observation_sha256'] for key, item in review['items'].items()}}
+    return detail
+
+
+def signoff_lineage(db, name, revision, source, source_revision, cohort):
+    """Follow effective snapshots, excluding discarded stretches after restores."""
+    visited = {name}
+    superseded = set()
+    while (name, revision) != (source, source_revision):
+        if name == source and revision < source_revision:
+            return None
+        _, current = load(db, name, revision)
+        superseded.update(cohort - set(current['accepted']))
+        event = db.execute('SELECT operation, detail FROM revisions WHERE scenario=? AND revision=?',
+                           (name, revision)).fetchone()
+        operation = event['operation']
+        if operation in ('fork', 'restore'):
+            origin = json.loads(event['detail'])
+            target = origin['from_revision']
+            parent = name if operation == 'restore' else scenario_name(origin['from_scenario'])
+            if (type(target) is not int or target < 1 or
+                    (operation == 'restore' and target >= revision) or
+                    (operation == 'fork' and (revision != 1 or parent in visited))):
+                raise RecordError('invalid origin in signoff history')
+            _, inherited = load(db, parent, target)
+            if encode(current) != encode(inherited):
+                raise RecordError('signoff history origin differs from its recorded snapshot')
+            visited.add(parent)
+            name, revision = parent, target
+        elif revision == 1:
+            return None
+        else:
+            revision -= 1
+    return sorted(superseded)
+
+
+def review_recall(db, name, revision, state, source, source_revision):
+    _, signed = load(db, source, source_revision)
+    event = db.execute('SELECT operation, detail FROM revisions WHERE scenario=? AND revision=?',
+                       (source, source_revision)).fetchone()
+    receipt = json.loads(event['detail'])
+    if (source_revision < 2 or event['operation'] != 'accept' or not isinstance(receipt, dict)
+            or receipt.get('decision') != 'accept-batch'):
+        raise RecordError('select the revision of a recorded collective signoff')
+    _, prior = load(db, source, source_revision - 1)
+    cohort = set(signed['accepted']) - set(prior['accepted'])
+    original = review_acceptance(prior, source, source_revision - 1, cohort)
+    if (original['status'] != 'ready' or encode(apply_signoff(prior, original)) != encode(receipt)
+            or encode(prior) != encode(signed)):
+        raise RecordError('collective signoff receipt does not match its reviewed evidence and effect')
+
+    superseded = signoff_lineage(db, name, revision, source, source_revision, cohort)
+    status = 'outside_lineage' if superseded is None else 'superseded' if superseded else 'ready'
+    affected = downstream(assignments_by_id(state), cohort) if status == 'ready' else set()
+    observations = state.get('observations', {})
+    review = {'scenario': name, 'reviewed_revision': revision, 'snapshot_sha256': digest(encode(state)),
+              'source_scenario': source, 'signoff_revision': source_revision,
+              'source_review_sha256': original['review_sha256'], 'source_snapshot_sha256': digest(encode(signed)),
+              'cohort': sorted(cohort), 'superseded_members': superseded or [], 'status': status,
+              'acceptances_removed': sorted(set(state['accepted']) & affected),
+              'observations_to_recheck': sorted(key for key in observations.keys() & affected
+                                                if not observations[key]['needs_recheck'])}
+    return {**review, 'review_sha256': digest(encode(review))}
+
+
+def apply_recall(state, review):
+    state['accepted'] = sorted(set(state['accepted']) - set(review['acceptances_removed']))
+    for key in review['acceptances_removed']:
+        state['accepted_wave'].pop(key, None)
+    flag_rechecks(state, set(review['observations_to_recheck']))
+
+
+def checked_recall(db, name, revision, receipt, after):
+    """Verify both the recorded decision and its applied effect before attributing history."""
+    _, before = load(db, name, revision - 1)
+    if not isinstance(receipt, dict) or not isinstance(receipt.get('source_scenario'), str):
+        raise RecordError('invalid signoff recall receipt')
+    review = review_recall(db, name, revision - 1, before, receipt['source_scenario'], receipt['signoff_revision'])
+    if review['status'] != 'ready' or encode(review) != encode(receipt):
+        raise RecordError('signoff recall receipt differs from the reconstructed impact')
+    apply_recall(before, review)
+    if encode(before) != encode(after):
+        raise RecordError('signoff recall effect differs from the stored snapshot')
+    return review['cohort']
 
 
 def review_date(db, args, revision, destination):
@@ -267,7 +368,7 @@ def outcome_history(db, name, anchor, evidence):
             raise RecordError('missing revision in effective outcome history')
         operation = row['operation']
         expected = revision - 1
-        if operation not in ('restore', 'depend', 'retract', 'observe', 'amend'):
+        if operation not in ('restore', 'depend', 'retract', 'recall-signoff', 'observe', 'amend'):
             continue
         detail = json.loads(row['detail'])
         event = {'revision': revision, 'operation': operation}
@@ -282,6 +383,9 @@ def outcome_history(db, name, anchor, evidence):
             if target < anchor:
                 return {}, {**event, 'from_revision': target}
             expected = target
+        elif operation == 'recall-signoff':
+            for key in checked_recall(db, name, revision, detail, after):
+                changes[key] = {**event, 'assignment': key}
         elif operation in ('depend', 'retract'):
             key = detail['assignment']
             changes[key] = {**event, 'assignment': key}
@@ -416,7 +520,8 @@ def run(args):
     if args.command == 'init':
         return initialize(args)
     case_write = args.command == 'effort-case' and args.case_action in ('open', 'close', 'withdraw')
-    with transaction(args.database, case_write or args.command in (*MUTATIONS, 'fork', 'adopt-date', 'transfer-role', 'accept-batch')) as db:
+    writes_revision = args.command in (*MUTATIONS, 'fork', 'adopt-date', 'transfer-role', 'accept-batch', 'recall-signoff')
+    with transaction(args.database, case_write or writes_revision) as db:
         if args.command == 'handoff':
             return handoff(db, args)
         if args.command == 'list':
@@ -427,6 +532,20 @@ def run(args):
         if args.command == 'effort-reconciliation':
             return effort_study(db, name, args.revision, args.calendar_revision)
         revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command in ('review-recall', 'recall-signoff'):
+            if args.command == 'recall-signoff' and args.expect != revision:
+                raise RecordError('stale revision; review the current recall impact')
+            review = review_recall(db, name, revision, state, args.source_scenario or name, args.signoff_revision)
+            if args.command == 'review-recall':
+                return review
+            if review['status'] != 'ready':
+                raise RecordError('signoff recall refused: ' + review['status'])
+            if review['review_sha256'] != args.review_sha256:
+                raise RecordError('recall review digest does not match the current impact')
+            apply_recall(state, review)
+            effort_cases.ensure_schema(db)
+            db.execute(f'PRAGMA user_version={RECALL_FORMAT}')
+            return append(db, name, revision + 1, args, state, review)
         if args.command in ('review-acceptance', 'accept-batch'):
             if args.command == 'accept-batch' and args.expect != revision:
                 raise RecordError('stale revision; review the current signoff cohort')
@@ -437,13 +556,7 @@ def run(args):
                 raise RecordError('collective signoff blocked; inspect the pinned acceptance review')
             if review['review_sha256'] != args.review_sha256:
                 raise RecordError('acceptance review digest does not match this scenario, revision and cohort')
-            cohort = sorted(review['items'])
-            state['accepted'] = sorted(set(state['accepted']) | set(cohort))
-            state.setdefault('accepted_wave', {}).update(dict.fromkeys(cohort, review['acceptance_wave']))
-            detail = {'decision': 'accept-batch', 'reviewed_revision': revision,
-                      'snapshot_sha256': review['snapshot_sha256'], 'review_sha256': review['review_sha256'],
-                      'acceptance_wave': review['acceptance_wave'], 'newly_dependency_ready': review['newly_dependency_ready'],
-                      'observation_sha256': {key: item['observation_sha256'] for key, item in review['items'].items()}}
+            detail = apply_signoff(state, review)
             return append(db, name, revision + 1, args, state, detail, operation='accept')
         if args.command in ('review-transfer', 'transfer-role'):
             if args.command == 'transfer-role' and args.expect != revision:
@@ -459,7 +572,8 @@ def run(args):
             effect = review.pop('forecast_change')
             review['forecast_change_sha256'] = digest(encode(effect))
             effort_cases.ensure_schema(db)
-            db.execute(f'PRAGMA user_version={ROLE_TRANSFER_FORMAT}')
+            if db.execute('PRAGMA user_version').fetchone()[0] < ROLE_TRANSFER_FORMAT:
+                db.execute(f'PRAGMA user_version={ROLE_TRANSFER_FORMAT}')
             return append(db, name, revision + 1, args, candidate, review)
         if args.command == 'effort-case':
             def study(evidence_revision, calendar_revision, cohort_revision, tracked=frozenset()):
@@ -540,6 +654,8 @@ def parser():
     result.add_argument('--scenario', default='baseline', help='scenario name (default: baseline)')
     commands = result.add_subparsers(dest='command', required=True)
     names = {
+        'review-recall': 'inspect selective recall of a pinned collective signoff',
+        'recall-signoff': 'withdraw an effective collective signoff and its dependent approvals',
         'review-acceptance': 'review a cohort of observed outputs and their dependency gates',
         'accept-batch': 'sign off every reviewed output in a single decision',
         'review-transfer': 'review moving an unfinished assignment to another roster role',
@@ -573,6 +689,11 @@ def parser():
         'restore': 'restore an earlier revision as a new auditable decision',
     }
     sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
+    for key in ('review-recall', 'recall-signoff'):
+        sub[key].add_argument('signoff_revision', type=int, help='revision that recorded the collective signoff')
+        sub[key].add_argument('--source-scenario', help='origin scenario of the signoff (default: current)')
+    sub['review-recall'].add_argument('--revision', type=int, required=True, help='pinned destination revision')
+    sub['recall-signoff'].add_argument('--review-sha256', required=True, help='digest of the ready recall review')
     for key in ('review-acceptance', 'accept-batch'):
         sub[key].add_argument('assignments', nargs='+', help='2 to 64 distinct output assignment IDs')
     sub['review-acceptance'].add_argument('--revision', type=int, required=True, help='pinned planning revision')
@@ -603,10 +724,10 @@ def parser():
     sub['init'].add_argument('plan', type=Path)
     for key in ('observe', 'amend'):
         sub[key].add_argument('record', type=Path)
-    for key in (*MUTATIONS, 'init', 'fork', 'adopt-date', 'transfer-role', 'accept-batch'):
+    for key in (*MUTATIONS, 'init', 'fork', 'adopt-date', 'transfer-role', 'accept-batch', 'recall-signoff'):
         sub[key].add_argument('--actor', required=True, help='operator recording the decision')
         sub[key].add_argument('--reason', required=True, help='reason for the decision')
-    for key in (*MUTATIONS, 'adopt-date', 'transfer-role', 'accept-batch'):
+    for key in (*MUTATIONS, 'adopt-date', 'transfer-role', 'accept-batch', 'recall-signoff'):
         sub[key].add_argument('--expect', type=int, required=True, help='expected current scenario revision')
     for key in ('show', 'history', 'compare', 'fork', 'review-date'):
         sub[key].add_argument('--revision', type=int, required=key == 'fork', help='source scenario revision')
