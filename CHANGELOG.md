@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- [Recall a collective signoff](docs/signoff-recall.md) against its effective history. Preview downstream approvals and observations, then withdraw them together while preserving independent approvals and later planning decisions. The first committed recall activates workspace format 5.
+
 - [Collective output signoff](docs/collective-signoff.md) pins completion evidence for a selected cohort and accepts every reviewed output in one guarded decision. Operators can inspect the downstream dependency gates that decision clears.
 
 ## [2.9.0] - 2026-12-01

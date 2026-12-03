@@ -2,6 +2,7 @@
 """Replay a pinned, bounded planning evidence file without a database."""
 
 import argparse
+from copy import deepcopy
 from functools import lru_cache
 import hashlib
 import hmac
@@ -11,13 +12,13 @@ import re
 
 if __package__:
     from .check import ROOT, load_json, parse_json_bytes, read_json_bytes
-    from .inspect_records import inspect_plan
+    from .inspect_records import downstream, inspect_plan
     from .planning_model import MAX_CALENDAR_WAVE, forecast, planning_roles
     from .version import add_version_flag
     from .workflows import RecordError
 else:
     from check import ROOT, load_json, parse_json_bytes, read_json_bytes
-    from inspect_records import inspect_plan
+    from inspect_records import downstream, inspect_plan
     from planning_model import MAX_CALENDAR_WAVE, forecast, planning_roles
     from version import add_version_flag
     from workflows import RecordError
@@ -25,6 +26,7 @@ else:
 
 FORMAT = 'agent-team-planning-handoff/v1'
 TRANSFER_FORMAT = 'agent-team-planning-handoff/v2'
+RECALL_FORMAT = 'agent-team-planning-handoff/v3'
 MAX_FRAMES = 16
 DECISIONS = frozenset('init fork effort workers staff outage remove-outage deadline clear-deadline '
                       'accept retract depend open resolve restore observe amend'.split())
@@ -230,11 +232,42 @@ def verify_transfer(before, after, prior_forecast):
     demand(moved == 1)
 
 
+def verify_recall(before, after, roots):
+    tasks = after['tasks']
+    demand(isinstance(roots, list) and 2 <= len(roots) <= len(tasks))
+    for root in roots:
+        integer(root, 1, len(tasks))
+    demand(roots == sorted(set(roots)))
+    graph = dict(enumerate(tasks, 1))
+    children = {key for key, task in graph.items() if set(task['depends_on']).intersection(roots)}
+    descendants = downstream(graph, children)
+    demand(set(roots).isdisjoint(descendants))
+    affected = set(roots) | descendants
+    for key in affected:
+        task = tasks[key - 1]
+        demand(not task['accepted'] and task['accepted_wave'] is None)
+        demand(task['observed'] is None or task['observed']['needs_recheck'])
+    for root in roots:
+        row = tasks[root - 1]['observed']
+        demand(row is not None and row['remaining'] == 0)
+    if before is not None:
+        demand(all(before['tasks'][key - 1]['accepted'] for key in roots))
+        expected = deepcopy(before)
+        for key in affected:
+            task = expected['tasks'][key - 1]
+            task.update(accepted=False, accepted_wave=None)
+            if task['observed'] is not None:
+                task['observed']['needs_recheck'] = True
+        demand(expected == after)
+
+
 def verify_document(document):
     fields(document, ('format', 'frames'))
-    demand(document['format'] in (FORMAT, TRANSFER_FORMAT))
-    transferred_roles = document['format'] == TRANSFER_FORMAT
+    demand(document['format'] in (FORMAT, TRANSFER_FORMAT, RECALL_FORMAT))
+    transferred_roles = document['format'] != FORMAT
     decisions = DECISIONS | {'transfer-role'} if transferred_roles else DECISIONS
+    if document['format'] == RECALL_FORMAT:
+        decisions = decisions | {'recall-signoff'}
     frames = document['frames']
     demand(isinstance(frames, list) and 1 <= len(frames) <= MAX_FRAMES)
     verified = {}
@@ -242,7 +275,9 @@ def verify_document(document):
     roster_size = None
     first = None
     for index, frame in enumerate(frames):
-        fields(frame, ('revision', 'decision', 'inputs', 'forecast_sha256'))
+        recall = isinstance(frame, dict) and frame.get('decision') == 'recall-signoff'
+        required = ('revision', 'decision', 'inputs', 'forecast_sha256')
+        fields(frame, (*required, 'recalled_tasks') if recall else required)
         rev = integer(frame['revision'], 1, 2**63 - 1)
         if first is None:
             first = rev
@@ -253,6 +288,11 @@ def verify_document(document):
         report = replay(frame['inputs'], transferred_roles=transferred_roles)
         grouping = [task['role'] for task in frame['inputs']['tasks']]
         size = len(frame['inputs']['roles'])
+        if recall:
+            prior_inputs = verified[rev - 1]['inputs'] if index else None
+            if prior_inputs is not None:
+                demand(len(prior_inputs['tasks']) == len(grouping))
+            verify_recall(prior_inputs, frame['inputs'], frame['recalled_tasks'])
         if roles is not None:
             demand(len(roles) == len(grouping) and roster_size == size)
             moves = sum(a != b for a, b in zip(roles, grouping))

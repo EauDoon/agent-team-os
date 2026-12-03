@@ -56,6 +56,8 @@ When a specialist becomes unavailable mid-assignment, [review a checkpoint role 
 
 When several outputs need one signoff, [review the cohort together](docs/collective-signoff.md). The decision records the observed evidence for every selected output and shows which assignments gain all required prerequisite acceptances.
 
+If an earlier signoff needs to be withdrawn, [review its current downstream impact](docs/signoff-recall.md) and preserve independent work recorded since that decision.
+
 ## Quick start
 
 The installed Agent Team skill is instruction-only and requires no runtime
