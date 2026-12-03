@@ -25,7 +25,7 @@ python3 scripts/planner.py team.sqlite handoff --from-revision 2 --revision 4 --
 
 Retain the `sha256` from the export receipt independently of the evidence file. The inclusive range selects exactly three decisions. For a named alternative, place `--scenario NAME` after the database path and before `handoff`. Each export contains 1–16 consecutive revisions and is limited to 1 MiB. If it exceeds either limit, select a smaller range. A one-revision export gives a standalone snapshot.
 
-Export reads a consistent SQLite snapshot, verifies each selected snapshot checksum, and recomputes the forecasts from the portable inputs. It creates the complete output exclusively on the same filesystem. A missing or damaged revision in the range prevents publication. Selecting an earlier verified range can recover evidence when a later head is damaged. Export opens supported planning databases read-only. In 2.9 this includes formats 1 through 4.
+Export reads a consistent SQLite snapshot, verifies each selected snapshot checksum, and recomputes the forecasts from the portable inputs. It creates the complete output exclusively on the same filesystem. A missing or damaged revision in the range prevents publication. Selecting an earlier verified range can recover evidence when a later head is damaged. Export opens supported planning databases read-only. The released 2.9 planner reads formats 1 through 4. The current source also reads format 5. A [collective signoff recall](signoff-recall.md) uses numeric cohort aliases in a v3 handoff. The exporter verifies the stored recall receipt and applied change before writing the file.
 
 ## Verify and replay
 
