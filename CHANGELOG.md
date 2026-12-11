@@ -13,7 +13,7 @@ identifies the package built from that revision.
 
 ### Added
 
-- Preview the scheduling and deadline effects of one effort estimate against a saved planning revision.
+- Preview the scheduling and deadline effects of one effort estimate or a proposed cumulative work report against a saved planning revision.
 
 - [Recall a collective signoff](docs/signoff-recall.md) against its effective history. Preview downstream approvals and observations, then withdraw them together while preserving independent approvals and later planning decisions. The first committed recall activates workspace format 5.
 
