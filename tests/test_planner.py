@@ -101,6 +101,30 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(preview['impact'], {key: actual[key] for key in preview['impact']})
         self.assertEqual(self.call('preview-observation', self.input, '--revision', 3), preview)
 
+    def test_record_only_the_observation_bytes_that_were_previewed(self):
+        row = {'id': 'spec', 'spent': 1, 'remaining': 1}
+        report = {'through_wave': 1, 'assignments': [row]}
+        self.input.write_text(json.dumps(report), encoding='utf-8')
+        original = self.input.read_bytes()
+        preview = self.call('preview-observation', self.input, '--revision', 1)
+        pin = ('--expect-source-sha256', preview['source_sha256'])
+        history = self.call('history')
+        database = self.db.read_bytes()
+        row['remaining'] = 5
+        self.input.write_text(json.dumps(report), encoding='utf-8')
+        refused = self.edit(1, 'observe', self.input, *pin, ok=False)
+        self.assertIn('source changed', refused['reason'])
+        self.assertEqual(self.db.read_bytes(), database)
+        self.assertEqual(self.call('history'), history)
+        self.input.write_bytes(original)
+        self.edit(1, 'observe', self.input, *pin)
+        event, = self.call('history', '--limit', 1)['events']
+        self.assertEqual(event['detail']['source_sha256'], preview['source_sha256'])
+        self.assertNotIn('expect_source_sha256', event['detail'])
+        actual = self.call('compare', 'baseline', '--revision', 1, '--other-revision', 2)
+        self.assertEqual(preview['impact'], {k: actual[k] for k in preview['impact']})
+        self.edit(1, 'observe', self.input, *pin, ok=False)
+
     def test_unequal_efforts_and_role_pools_change_delivery_order(self):
         self.edit(1, 'workers', 3)
         self.edit(2, 'effort', 'design', 3)
