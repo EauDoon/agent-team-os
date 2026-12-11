@@ -26,7 +26,7 @@ python3 scripts/planner.py team.sqlite show
 python3 scripts/planner.py team.sqlite compare baseline --revision 4 --other-revision 5
 ```
 
-The preview validates the cumulative report against revision 4 and returns the input digest, changed forecasts, and deadline effects. It opens the workspace read-only. The subsequent observation records the same report.
+The preview validates the cumulative report against revision 4 and returns the input digest, changed forecasts, and deadline effects. It opens the workspace read-only. To record the reviewed bytes, pass its `source_sha256` to `observe` with `--expect-source-sha256 DIGEST`. An edit to the report then requires a new preview, even when the database revision is still current.
 
 The build now needs waves three through five. Its projected total is four worker-waves, one above the original estimate. Its projected finish misses wave four by one. The saved row retains the estimate at first observation, actual effort, remaining effort and forecast segments. Subsequent `effort` changes update the planning assumption. Update the remaining estimate through a new observation.
 
