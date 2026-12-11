@@ -600,6 +600,16 @@ def run(args):
             return {'scenario': name, 'revision': revision, **deadline_extension(state, args.assignment, args.latest)}
         if args.command == 'deadline-check':
             return {'scenario': name, 'revision': revision, **deadline_check(state, args.role_slot)}
+        if args.command == 'preview-effort':
+            before = forecast(state)
+            previous = state['efforts'].get(args.assignment, 1)
+            change(state, argparse.Namespace(command='effort', assignment=args.assignment, waves=args.waves))
+            after = forecast(state)
+            return {'scenario': name, 'revision': revision, 'assignment': args.assignment,
+                    'previous_estimate': previous, 'proposed_estimate': args.waves,
+                    'before_finish': before['scheduled_finish'], 'after_finish': after['scheduled_finish'],
+                    'before_complete': before['complete_forecast'], 'after_complete': after['complete_forecast'],
+                    'impact': compare(before, after)}
         if args.command == 'handoff-map':
             return {'scenario': name, 'revision': revision, **review_handoff.alias_map(state)}
         if args.command == 'show':
@@ -672,6 +682,7 @@ def parser():
         'init': 'import a validated routing plan into a new workspace',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
+        'preview-effort': 'preview one effort estimate and its effects on peers and deadlines',
         'observe': 'record dated cumulative effort and remaining estimates',
         'amend': 'correct the selected assignments’ latest observations at their original wave',
         'fork': 'copy an exact revision into a new scenario',
@@ -743,6 +754,9 @@ def parser():
     for key in ('workers', 'staff'):
         sub[key].add_argument('count', type=int)
     sub['effort'].add_argument('waves', type=int)
+    sub['preview-effort'].add_argument('assignment')
+    sub['preview-effort'].add_argument('waves', type=int)
+    sub['preview-effort'].add_argument('--revision', type=int, help='pin an existing scenario revision')
     sub['deadline'].add_argument('wave', type=int)
     for key in ('outage', 'remove-outage'):
         sub[key].add_argument('first', type=int)
