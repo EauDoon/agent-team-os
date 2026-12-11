@@ -643,13 +643,16 @@ def run(args):
         if args.expect != revision:
             raise RecordError('stale revision; inspect the latest scenario and retry')
         detail = {key: value for key, value in vars(args).items() if key not in
-                  {'database', 'scenario', 'command', 'expect', 'actor', 'reason', 'record'}}
+                  {'database', 'scenario', 'command', 'expect', 'actor', 'reason', 'record', 'expect_source_sha256'}}
         original_accepted = set(state['accepted'])
         before = encode(state)
         if args.command == 'restore':
             _, state = load(db, name, args.from_revision)
         elif args.command in ('observe', 'amend'):
             record, source_digest = load_json_snapshot(args.record)
+            if args.command == 'observe' and args.expect_source_sha256 is not None:
+                if source_digest != args.expect_source_sha256:
+                    raise RecordError('observation source changed; preview the report again before recording it')
             detail.update(observe(state, record, amend=args.command == 'amend'))
             detail['source_sha256'] = source_digest
             # A 2.0 reader must reject this workspace rather than ignore recorded work.
@@ -742,6 +745,7 @@ def parser():
     sub['handoff'].add_argument('--revision', type=int, required=True, help='inclusive final revision')
     sub['handoff'].add_argument('--output', type=Path, required=True, help='new local evidence file')
     sub['init'].add_argument('plan', type=Path)
+    sub['observe'].add_argument('--expect-source-sha256', help='require the exact source digest from preview-observation')
     for key in ('observe', 'amend', 'preview-observation'):
         sub[key].add_argument('record', type=Path)
     for key in (*MUTATIONS, 'init', 'fork', 'adopt-date', 'transfer-role', 'accept-batch', 'recall-signoff'):
