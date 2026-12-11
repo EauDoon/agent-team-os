@@ -20,10 +20,13 @@ Save the following as `progress.json`. Its `spent` value is cumulative. `remaini
 ```
 
 ```sh
+python3 scripts/planner.py team.sqlite preview-observation progress.json --revision 4
 python3 scripts/planner.py team.sqlite observe progress.json --expect 4 --actor operator --reason "Reviewed builder progress"
 python3 scripts/planner.py team.sqlite show
 python3 scripts/planner.py team.sqlite compare baseline --revision 4 --other-revision 5
 ```
+
+The preview validates the cumulative report against revision 4 and returns the input digest, changed forecasts, and deadline effects. It opens the workspace read-only. The subsequent observation records the same report.
 
 The build now needs waves three through five. Its projected total is four worker-waves, one above the original estimate. Its projected finish misses wave four by one. The saved row retains the estimate at first observation, actual effort, remaining effort and forecast segments. Subsequent `effort` changes update the planning assumption. Update the remaining estimate through a new observation.
 
