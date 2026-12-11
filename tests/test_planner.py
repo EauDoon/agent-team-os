@@ -58,6 +58,23 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(result['forecast']['scheduled_finish'], 5)
         self.assertEqual(self.call('list')['scenarios'], [{'scenario': 'baseline', 'revision': 1}])
 
+    def test_preview_effort_replays_a_saved_revision_without_writing(self):
+        self.edit(1, 'workers', 3)
+        self.edit(2, 'deadline', 'review', 3)
+        before = self.call('history')
+        preview = self.call('preview-effort', 'design', 3, '--revision', 3)
+        self.assertEqual((preview['previous_estimate'], preview['proposed_estimate']), (1, 3))
+        self.assertEqual((preview['before_finish'], preview['after_finish']), (3, 5))
+        self.assertTrue(preview['before_complete'] and preview['after_complete'])
+        self.assertEqual(preview['impact']['assignments_changed']['review']['after']['finish'], 5)
+        self.call('preview-effort', 'unknown', 3, ok=False)
+        self.call('preview-effort', 'design', 0, ok=False)
+        self.assertEqual(self.call('history'), before)
+        self.edit(3, 'effort', 'design', 3)
+        actual = self.call('compare', 'baseline', '--revision', 3, '--other-revision', 4)
+        self.assertEqual(preview['impact'], {k: actual[k] for k in preview['impact']})
+        self.assertEqual(self.call('preview-effort', 'design', 3, '--revision', 3), preview)
+
     def test_unequal_efforts_and_role_pools_change_delivery_order(self):
         self.edit(1, 'workers', 3)
         self.edit(2, 'effort', 'design', 3)
