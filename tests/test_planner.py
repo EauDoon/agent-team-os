@@ -75,6 +75,32 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(preview['impact'], {k: actual[k] for k in preview['impact']})
         self.assertEqual(self.call('preview-effort', 'design', 3, '--revision', 3), preview)
 
+    def test_preview_observation_matches_recorded_work_without_writing(self):
+        self.observe(1, 1, [{'id': 'spec', 'spent': 1, 'remaining': 3}])
+        self.edit(2, 'deadline', 'spec', 5)
+        history = self.call('history')
+        original_db = self.db.read_bytes()
+        row = {'id': 'spec', 'spent': 2, 'remaining': 6}
+        self.input.write_text(json.dumps({'through_wave': 2, 'assignments': [row]}), encoding='utf-8')
+        saved_report = self.input.read_bytes()
+        preview = self.call('preview-observation', self.input)
+        self.assertEqual(preview['revision'], 3)
+        self.assertEqual(preview['source_sha256'], hashlib.sha256(saved_report).hexdigest())
+        self.assertEqual(preview['impact']['newly_late'], ['spec'])
+        self.assertEqual(preview['impact']['assumptions_changed']['through_wave'], {'before': 1, 'after': 2})
+        changed = preview['impact']['assignments_changed']['spec']
+        self.assertEqual((changed['before']['finish'], changed['after']['finish']), (4, 8))
+        self.input.write_text(json.dumps({'through_wave': 2, 'assignments': [row, {**row, 'id': 'unknown'}]}),
+                              encoding='utf-8')
+        self.call('preview-observation', self.input, ok=False)
+        self.assertEqual(self.db.read_bytes(), original_db)
+        self.assertEqual(self.call('history'), history)
+        self.input.write_bytes(saved_report)
+        self.edit(3, 'observe', self.input)
+        actual = self.call('compare', 'baseline', '--revision', 3, '--other-revision', 4)
+        self.assertEqual(preview['impact'], {key: actual[key] for key in preview['impact']})
+        self.assertEqual(self.call('preview-observation', self.input, '--revision', 3), preview)
+
     def test_unequal_efforts_and_role_pools_change_delivery_order(self):
         self.edit(1, 'workers', 3)
         self.edit(2, 'effort', 'design', 3)

@@ -600,13 +600,21 @@ def run(args):
             return {'scenario': name, 'revision': revision, **deadline_extension(state, args.assignment, args.latest)}
         if args.command == 'deadline-check':
             return {'scenario': name, 'revision': revision, **deadline_check(state, args.role_slot)}
-        if args.command == 'preview-effort':
+        if args.command in ('preview-effort', 'preview-observation'):
             before = forecast(state)
-            previous = state['efforts'].get(args.assignment, 1)
-            change(state, argparse.Namespace(command='effort', assignment=args.assignment, waves=args.waves))
+            if args.command == 'preview-observation':
+                record, source_digest = load_json_snapshot(args.record)
+                original = encode(state)
+                detail = observe(state, record)
+                if encode(state) == original:
+                    raise RecordError('operation leaves the scenario unchanged')
+                detail['source_sha256'] = source_digest
+            else:
+                detail = {'assignment': args.assignment, 'previous_estimate': state['efforts'].get(args.assignment, 1),
+                          'proposed_estimate': args.waves}
+                change(state, argparse.Namespace(command='effort', assignment=args.assignment, waves=args.waves))
             after = forecast(state)
-            return {'scenario': name, 'revision': revision, 'assignment': args.assignment,
-                    'previous_estimate': previous, 'proposed_estimate': args.waves,
+            return {'scenario': name, 'revision': revision, **detail,
                     'before_finish': before['scheduled_finish'], 'after_finish': after['scheduled_finish'],
                     'before_complete': before['complete_forecast'], 'after_complete': after['complete_forecast'],
                     'impact': compare(before, after)}
@@ -683,6 +691,7 @@ def parser():
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
         'preview-effort': 'preview one effort estimate and its effects on peers and deadlines',
+        'preview-observation': 'forecast the effect of a cumulative work report before recording it',
         'observe': 'record dated cumulative effort and remaining estimates',
         'amend': 'correct the selected assignments’ latest observations at their original wave',
         'fork': 'copy an exact revision into a new scenario',
@@ -733,7 +742,7 @@ def parser():
     sub['handoff'].add_argument('--revision', type=int, required=True, help='inclusive final revision')
     sub['handoff'].add_argument('--output', type=Path, required=True, help='new local evidence file')
     sub['init'].add_argument('plan', type=Path)
-    for key in ('observe', 'amend'):
+    for key in ('observe', 'amend', 'preview-observation'):
         sub[key].add_argument('record', type=Path)
     for key in (*MUTATIONS, 'init', 'fork', 'adopt-date', 'transfer-role', 'accept-batch', 'recall-signoff'):
         sub[key].add_argument('--actor', required=True, help='operator recording the decision')
@@ -756,7 +765,8 @@ def parser():
     sub['effort'].add_argument('waves', type=int)
     sub['preview-effort'].add_argument('assignment')
     sub['preview-effort'].add_argument('waves', type=int)
-    sub['preview-effort'].add_argument('--revision', type=int, help='pin an existing scenario revision')
+    for key in ('preview-effort', 'preview-observation'):
+        sub[key].add_argument('--revision', type=int, help='pin an existing scenario revision')
     sub['deadline'].add_argument('wave', type=int)
     for key in ('outage', 'remove-outage'):
         sub[key].add_argument('first', type=int)
