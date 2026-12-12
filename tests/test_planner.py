@@ -611,6 +611,33 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(self.call('show')['forecast']['assignments']['spec']['finish'], 2)
         self.observe(5, 7, [{'id': 'spec', 'spent': 2, 'remaining': 0, 'completed_wave': 1}], amend=True, ok=False)
 
+    def test_mistaken_reopening_can_be_corrected_back_to_known_finish(self):
+        self.edit(1, 'deadline', 'spec', 3)
+        done = {'id': 'spec', 'spent': 2, 'remaining': 0}
+        self.observe(2, 6, [dict(done, completed_wave=5)])
+        original = self.call('show')['forecast']['assignments']['spec']['observed']
+        self.observe(3, 7, [dict(done, spent=3, remaining=1)])
+        self.observe(4, 7, [dict(done, completed_wave=7)], amend=True, ok=False)
+        self.observe(4, 7, [done], amend=True)
+        row = self.call('show')['forecast']['assignments']['spec']
+        self.assertEqual((row['finish'], row['late_by']), (5, 2))
+        for key in ('earliest_completion', 'completed_by_wave', 'completed_wave'):
+            self.assertEqual(row['observed'][key], original[key])
+        self.observe(5, 7, [dict(done, spent=3, completed_wave=7)], amend=True)
+        self.assertEqual(self.call('show')['forecast']['assignments']['spec']['finish'], 7)
+        self.observe(6, 7, [dict(done, completed_wave=4)], amend=True)
+        self.assertEqual(self.call('show')['forecast']['assignments']['spec']['finish'], 4)
+
+    def test_mistaken_reopen_preserves_an_uncertain_completion_interval(self):
+        done = {'id': 'spec', 'spent': 2, 'remaining': 0}
+        self.observe(1, 5, [done])
+        self.observe(2, 6, [done])
+        self.observe(3, 6, [dict(done, remaining=1)], amend=True)
+        self.observe(4, 6, [done], amend=True)
+        row = self.call('show')['forecast']['assignments']['spec']['observed']
+        self.assertEqual((row['earliest_completion'], row['completed_by_wave'], row['completed_wave']),
+                         (2, 5, None))
+
     def test_amend_repeated_completion_preserves_earlier_exact_finish(self):
         self.edit(1, 'deadline', 'spec', 3)
         spec = {'id': 'spec', 'spent': 2, 'remaining': 0}
