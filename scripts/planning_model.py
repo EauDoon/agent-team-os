@@ -239,7 +239,9 @@ def observe(state, record, amend=False):
             if same_completion:
                 earliest = old['earliest_completion']
                 completed_by = old['completed_by_wave']
-                completed = None if amend else old['completed_wave']
+                # A later cumulative report can repeat an earlier completion.
+                # Omitting its date during a correction must preserve that evidence.
+                completed = None if amend and completed_by == through else old['completed_wave']
             else:
                 earliest = max(1, max(previous_wave, prerequisite_wave) + spent - previous_spent)
                 if previous_remaining and not recheck:
