@@ -21,6 +21,10 @@ identifies the package built from that revision.
 
 - [Collective output signoff](docs/collective-signoff.md) pins completion evidence for a selected cohort and accepts every reviewed output in one guarded decision. Operators can inspect the downstream dependency gates that decision clears.
 
+### Fixed
+
+- Reject unchanged saved estimates in `preview-effort` so previews agree with the corresponding `effort` decision at the same revision.
+
 ## [2.9.0] - 2026-12-01
 
 - Preview and record an in-flight role transfer at a task-specific checkpoint. Retain earlier work attribution, existing assignment scope and the original roster. The [operator guide](docs/role-transfer.md) covers peer forecast changes, correction and recovery.

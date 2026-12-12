@@ -602,17 +602,17 @@ def run(args):
             return {'scenario': name, 'revision': revision, **deadline_check(state, args.role_slot)}
         if args.command in ('preview-effort', 'preview-observation', 'preview-amend'):
             before = forecast(state)
+            original = encode(state)
             if args.command in ('preview-observation', 'preview-amend'):
                 record, source_digest = load_json_snapshot(args.record)
-                original = encode(state)
                 detail = observe(state, record, amend=args.command == 'preview-amend')
-                if encode(state) == original:
-                    raise RecordError('operation leaves the scenario unchanged')
                 detail['source_sha256'] = source_digest
             else:
                 detail = {'assignment': args.assignment, 'previous_estimate': state['efforts'].get(args.assignment, 1),
                           'proposed_estimate': args.waves}
                 change(state, argparse.Namespace(command='effort', assignment=args.assignment, waves=args.waves))
+            if encode(state) == original:
+                raise RecordError('operation leaves the scenario unchanged')
             after = forecast(state)
             return {'scenario': name, 'revision': revision, **detail,
                     'before_finish': before['scheduled_finish'], 'after_finish': after['scheduled_finish'],

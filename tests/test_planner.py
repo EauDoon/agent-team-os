@@ -75,6 +75,18 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(preview['impact'], {k: actual[k] for k in preview['impact']})
         self.assertEqual(self.call('preview-effort', 'design', 3, '--revision', 3), preview)
 
+    def test_preview_effort_refuses_an_unchanged_saved_estimate(self):
+        self.edit(1, 'effort', 'design', 3)
+        before = self.db.read_bytes()
+        refused = self.edit(2, 'effort', 'design', 3, ok=False)
+        preview = self.call('preview-effort', 'design', 3, ok=False)
+        self.assertEqual(preview['reason'], refused['reason'])
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertEqual(self.call('preview-effort', 'design', 3, '--revision', 1)['previous_estimate'], 1)
+        self.edit(2, 'effort', 'design', 4)
+        self.call('preview-effort', 'design', 3, '--revision', 2, ok=False)
+        self.assertEqual(self.call('preview-effort', 'design', 3)['previous_estimate'], 4)
+
     def test_preview_observation_matches_recorded_work_without_writing(self):
         self.observe(1, 1, [{'id': 'spec', 'spent': 1, 'remaining': 3}])
         self.edit(2, 'deadline', 'spec', 5)
