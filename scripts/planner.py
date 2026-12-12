@@ -600,12 +600,12 @@ def run(args):
             return {'scenario': name, 'revision': revision, **deadline_extension(state, args.assignment, args.latest)}
         if args.command == 'deadline-check':
             return {'scenario': name, 'revision': revision, **deadline_check(state, args.role_slot)}
-        if args.command in ('preview-effort', 'preview-observation'):
+        if args.command in ('preview-effort', 'preview-observation', 'preview-amend'):
             before = forecast(state)
-            if args.command == 'preview-observation':
+            if args.command in ('preview-observation', 'preview-amend'):
                 record, source_digest = load_json_snapshot(args.record)
                 original = encode(state)
-                detail = observe(state, record)
+                detail = observe(state, record, amend=args.command == 'preview-amend')
                 if encode(state) == original:
                     raise RecordError('operation leaves the scenario unchanged')
                 detail['source_sha256'] = source_digest
@@ -650,9 +650,8 @@ def run(args):
             _, state = load(db, name, args.from_revision)
         elif args.command in ('observe', 'amend'):
             record, source_digest = load_json_snapshot(args.record)
-            if args.command == 'observe' and args.expect_source_sha256 is not None:
-                if source_digest != args.expect_source_sha256:
-                    raise RecordError('observation source changed; preview the report again before recording it')
+            if args.expect_source_sha256 is not None and source_digest != args.expect_source_sha256:
+                raise RecordError('observation source changed; preview the report again before recording it')
             detail.update(observe(state, record, amend=args.command == 'amend'))
             detail['source_sha256'] = source_digest
             # A 2.0 reader must reject this workspace rather than ignore recorded work.
@@ -694,6 +693,7 @@ def parser():
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
         'preview-effort': 'preview one effort estimate and its effects on peers and deadlines',
+        'preview-amend': 'forecast a correction to the latest report at its original wave',
         'preview-observation': 'forecast the effect of a cumulative work report before recording it',
         'observe': 'record dated cumulative effort and remaining estimates',
         'amend': 'correct the selected assignments’ latest observations at their original wave',
@@ -746,7 +746,8 @@ def parser():
     sub['handoff'].add_argument('--output', type=Path, required=True, help='new local evidence file')
     sub['init'].add_argument('plan', type=Path)
     sub['observe'].add_argument('--expect-source-sha256', help='require the exact source digest from preview-observation')
-    for key in ('observe', 'amend', 'preview-observation'):
+    sub['amend'].add_argument('--expect-source-sha256', help='require the exact source digest from preview-amend')
+    for key in ('observe', 'amend', 'preview-observation', 'preview-amend'):
         sub[key].add_argument('record', type=Path)
     for key in (*MUTATIONS, 'init', 'fork', 'adopt-date', 'transfer-role', 'accept-batch', 'recall-signoff'):
         sub[key].add_argument('--actor', required=True, help='operator recording the decision')
@@ -769,7 +770,7 @@ def parser():
     sub['effort'].add_argument('waves', type=int)
     sub['preview-effort'].add_argument('assignment')
     sub['preview-effort'].add_argument('waves', type=int)
-    for key in ('preview-effort', 'preview-observation'):
+    for key in ('preview-effort', 'preview-observation', 'preview-amend'):
         sub[key].add_argument('--revision', type=int, help='pin an existing scenario revision')
     sub['deadline'].add_argument('wave', type=int)
     for key in ('outage', 'remove-outage'):
