@@ -50,6 +50,26 @@ class PlannerCLI(unittest.TestCase):
     def edit(self, revision, *args, scenario='baseline', ok=True):
         return self.call(*args, '--expect', revision, *self.actor, scenario=scenario, ok=ok)
 
+    def test_previews_track_unverified_deadlines_through_correction(self):
+        self.edit(1, 'deadline', 'spec', 3)
+        row = {'id': 'spec', 'spent': 2, 'remaining': 0}
+        for rev, preview, edit, before, after in (
+                (2, 'preview-observation', 'observe', [], ['spec']),
+                (3, 'preview-amend', 'amend', ['spec'], [])):
+            report = {'through_wave': 6, 'assignments': [row]}
+            self.input.write_text(json.dumps(report), encoding='utf-8')
+            original = self.db.read_bytes()
+            impact = self.call(preview, self.input)['impact']
+            self.assertEqual(self.db.read_bytes(), original)
+            key = 'unverified_completion_deadlines'
+            self.assertEqual(impact[key], {'before': before, 'after': after})
+            self.assertEqual(impact['newly_late'], ['spec'] if edit == 'amend' else [])
+            self.edit(rev, edit, self.input)
+            comparison = self.call('compare', 'baseline', '--revision', rev, '--other-revision', rev + 1)
+            self.assertEqual(comparison[key], impact[key])
+            self.assertEqual(self.call('show')['forecast'][key], after)
+            row['completed_wave'] = 5
+
     def test_workspace_pins_validated_source_and_reopens_independently(self):
         self.input.unlink()
         result = self.call('show')
