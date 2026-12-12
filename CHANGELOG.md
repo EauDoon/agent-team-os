@@ -23,6 +23,8 @@ identifies the package built from that revision.
 
 ### Fixed
 
+- Correcting a cumulative report keeps the known finish and deadline outcome of work already reported complete at an earlier checkpoint.
+
 - Planner previews and revision comparisons now show which completed assignments have uncertain deadline outcomes before and after a change.
 
 - Reject unchanged saved estimates in `preview-effort` so previews agree with the corresponding `effort` decision at the same revision.

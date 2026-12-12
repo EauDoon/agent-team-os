@@ -611,6 +611,26 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(self.call('show')['forecast']['assignments']['spec']['finish'], 2)
         self.observe(5, 7, [{'id': 'spec', 'spent': 2, 'remaining': 0, 'completed_wave': 1}], amend=True, ok=False)
 
+    def test_amend_repeated_completion_preserves_earlier_exact_finish(self):
+        self.edit(1, 'deadline', 'spec', 3)
+        spec = {'id': 'spec', 'spent': 2, 'remaining': 0}
+        self.observe(2, 6, [dict(spec, completed_wave=5)])
+        memo = {'id': 'memo', 'spent': 1, 'remaining': 2}
+        self.observe(3, 7, [spec, memo])
+        self.call('preview-amend', self.input, ok=False)
+        self.observe(4, 7, [spec, memo], amend=True, ok=False)
+        corrected = [spec, dict(memo, remaining=1)]
+        self.input.write_text(json.dumps({'through_wave': 7, 'assignments': corrected}), encoding='utf-8')
+        impact = self.call('preview-amend', self.input)['impact']
+        self.assertEqual(list(impact['assignments_changed']), ['memo'])
+        self.assertEqual(impact['unverified_completion_deadlines'], {'before': [], 'after': []})
+        self.observe(4, 7, corrected, amend=True)
+        forecast = self.call('show')['forecast']
+        self.assertEqual(forecast['assignments']['spec']['finish'], 5)
+        self.assertEqual(forecast['late'], ['spec'])
+        self.observe(5, 7, [dict(spec, completed_wave=3)], amend=True)
+        self.assertEqual(self.call('show')['forecast']['late'], [])
+
     def test_checkpoint_correction_uses_prior_floor_and_preserves_history(self):
         self.observe(1, 2, [{'id': 'spec', 'spent': 1, 'remaining': 4}])
         self.observe(2, 4, [{'id': 'spec', 'spent': 3, 'remaining': 2}])
