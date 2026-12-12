@@ -515,6 +515,12 @@ def effort_study(db, name, evidence_revision, calendar_revision, cohort_revision
             'outages': calendar['outages'], 'increment_limit': MAX_INCREMENTS, **study, **trace}
 
 
+def compare_forecasts(left, right):
+    # Include deadline uncertainty in the CLI without changing saved transfer receipt digests.
+    key = 'unverified_completion_deadlines'
+    return {**compare(left, right), key: {'before': left[key], 'after': right[key]}}
+
+
 def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
@@ -617,7 +623,7 @@ def run(args):
             return {'scenario': name, 'revision': revision, **detail,
                     'before_finish': before['scheduled_finish'], 'after_finish': after['scheduled_finish'],
                     'before_complete': before['complete_forecast'], 'after_complete': after['complete_forecast'],
-                    'impact': compare(before, after)}
+                    'impact': compare_forecasts(before, after)}
         if args.command == 'handoff-map':
             return {'scenario': name, 'revision': revision, **review_handoff.alias_map(state)}
         if args.command == 'show':
@@ -639,7 +645,7 @@ def run(args):
         if args.command == 'compare':
             other_revision, other = load(db, args.other, args.other_revision)
             return {'before': [name, revision], 'after': [args.other, other_revision],
-                    **compare(forecast(state), forecast(other))}
+                    **compare_forecasts(forecast(state), forecast(other))}
         if args.expect != revision:
             raise RecordError('stale revision; inspect the latest scenario and retry')
         detail = {key: value for key, value in vars(args).items() if key not in
