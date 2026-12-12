@@ -231,6 +231,12 @@ def observe(state, record, amend=False):
         elapsed = max(0, through - max(previous_wave, prerequisite_wave))
         if not previous_spent <= spent <= previous_spent + elapsed:
             raise RecordError('spent effort conflicts with earlier work or available elapsed waves')
+        # A correction can withdraw a mistaken reopening or additional effort.
+        # Keep only the immediately preceding checkpoint's completion evidence.
+        prior_finish = old.get('previous_completion') if amend else None
+        if not amend and not recheck and previous_remaining == 0:
+            prior_finish = {field: old[field] for field in
+                            ('earliest_completion', 'completed_by_wave', 'completed_wave')}
         completed = None
         completed_by = None
         earliest = None
@@ -242,6 +248,10 @@ def observe(state, record, amend=False):
                 # A later cumulative report can repeat an earlier completion.
                 # Omitting its date during a correction must preserve that evidence.
                 completed = None if amend and completed_by == through else old['completed_wave']
+            elif amend and prior_finish and spent == previous_spent:
+                earliest = prior_finish['earliest_completion']
+                completed_by = prior_finish['completed_by_wave']
+                completed = prior_finish['completed_wave']
             else:
                 earliest = max(1, max(previous_wave, prerequisite_wave) + spent - previous_spent)
                 if previous_remaining and not recheck:
@@ -259,6 +269,8 @@ def observe(state, record, amend=False):
                              'previous_remaining': previous_remaining, 'needs_recheck': False,
                              'completed_wave': completed, 'completed_by_wave': completed_by,
                              'earliest_completion': earliest}
+        if prior_finish:
+            observations[key]['previous_completion'] = prior_finish
     state['through_wave'] = max(cutoff, through)
     return {'through_wave': through, 'assignments': sorted(rows, key=lambda row: row['id'])}
 
