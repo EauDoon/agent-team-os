@@ -45,6 +45,8 @@ python3 scripts/planner.py team.sqlite show
 
 Before acceptance, the build is `awaiting_acceptance`, its finish is wave five, and the reviewer has no forecast start. After acceptance at wave six, the reviewer can start at wave seven. If only the report date is known, omit `completed_wave`. The planner preserves the upper bound in `completed_by_wave`. A report after a deadline may leave historical lateness unknown. When the entire feasible completion interval is past due, the planner reports the minimum and maximum delay. A completion report on or before the deadline establishes an on-time result.
 
+Check `impact.unverified_completion_deadlines` in a preview or `unverified_completion_deadlines` in `compare`. The `before` and `after` lists name assignments whose completion dates could fall on either side of the deadline. For example, two waves of work reported complete by wave six could have met a wave-three deadline. Correcting the finish to wave five removes that uncertainty and puts the assignment in `newly_late`.
+
 ## Multiple assignments, corrections and rework
 
 - Supply up to 64 distinct assignments in a report. Changes commit in one revision. A bad row, stale expected revision or invalid report leaves the workspace intact. Omitted assignments retain their previously recorded effort and remaining estimate. No progress accrues automatically as the clock moves.

@@ -23,6 +23,8 @@ identifies the package built from that revision.
 
 ### Fixed
 
+- Planner previews and revision comparisons now show which completed assignments have uncertain deadline outcomes before and after a change.
+
 - Reject unchanged saved estimates in `preview-effort` so previews agree with the corresponding `effort` decision at the same revision.
 
 ## [2.9.0] - 2026-12-01
