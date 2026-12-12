@@ -23,6 +23,8 @@ identifies the package built from that revision.
 
 ### Fixed
 
+- Correcting a mistaken reopening back to the earlier effort restores the prior completion window and any exact finish.
+
 - Correcting a cumulative report keeps the known finish and deadline outcome of work already reported complete at an earlier checkpoint.
 
 - Planner previews and revision comparisons now show which completed assignments have uncertain deadline outcomes before and after a change.
