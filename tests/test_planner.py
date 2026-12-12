@@ -125,6 +125,39 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(preview['impact'], {k: actual[k] for k in preview['impact']})
         self.edit(1, 'observe', self.input, *pin, ok=False)
 
+    def test_preview_and_pin_a_correction_after_the_calendar_has_advanced(self):
+        self.observe(1, 2, [{'id': 'spec', 'spent': 1, 'remaining': 3}])
+        self.observe(2, 4, [])
+        before = self.db.read_bytes()
+
+        def correction(remaining, wave=2):
+            row = {'id': 'spec', 'spent': 1, 'remaining': remaining}
+            self.input.write_text(json.dumps({'through_wave': wave, 'assignments': [row]}), encoding='utf-8')
+
+        correction(1, wave=1)
+        self.call('preview-amend', self.input, ok=False)
+        correction(3)
+        self.call('preview-amend', self.input, ok=False)
+        correction(1)
+        self.call('preview-observation', self.input, ok=False)
+        preview = self.call('preview-amend', self.input, '--revision', 3)
+        self.assertEqual(preview['source_sha256'], hashlib.sha256(self.input.read_bytes()).hexdigest())
+        changed = preview['impact']['assignments_changed']['spec']
+        self.assertEqual((changed['before']['finish'], changed['after']['finish']), (7, 5))
+        pin = ('--expect-source-sha256', preview['source_sha256'])
+        correction(5)
+        self.assertIn('source changed', self.edit(3, 'amend', self.input, *pin, ok=False)['reason'])
+        self.assertEqual(self.db.read_bytes(), before)
+        correction(1)
+        self.edit(3, 'amend', self.input, *pin)
+        actual = self.call('compare', 'baseline', '--revision', 3, '--other-revision', 4)
+        self.assertEqual(preview['impact'], {key: actual[key] for key in preview['impact']})
+        event, = self.call('history', '--limit', 1)['events']
+        self.assertEqual(event['detail']['source_sha256'], preview['source_sha256'])
+        self.assertNotIn('expect_source_sha256', event['detail'])
+        self.edit(3, 'amend', self.input, *pin, ok=False)
+        self.assertEqual(self.call('preview-amend', self.input, '--revision', 3), preview)
+
     def test_unequal_efforts_and_role_pools_change_delivery_order(self):
         self.edit(1, 'workers', 3)
         self.edit(2, 'effort', 'design', 3)
