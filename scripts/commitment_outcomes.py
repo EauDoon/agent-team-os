@@ -51,3 +51,25 @@ def commitment_outcomes(name, anchor, committed, revision, evidence, changes, re
         totals[decision['verdict']] += 1
     return {'scenario': name, 'commitment_revision': anchor, 'revision': revision,
             'through_wave': evidence.get('through_wave', 0), 'assignments': rows, 'counts': totals}
+
+
+def compare_outcomes(before, after):
+    """Explain changed results for one fixed cohort, even when counts are equal."""
+    prior = before['assignments']
+    current = after['assignments']
+    changed = [key for key in sorted(prior) if prior[key] != current[key]]
+
+    def newly(verdict):
+        return [key for key in changed
+                if prior[key]['verdict'] != verdict and current[key]['verdict'] == verdict]
+
+    def different(*fields):
+        return [key for key in changed
+                if any(prior[key][field] != current[key][field] for field in fields)]
+
+    return {'from_revision': before['revision'], 'from_counts': before['counts'],
+            'newly_met': newly('met'), 'newly_missed': newly('missed'),
+            'now_indeterminate': newly('indeterminate'),
+            'delay_bounds_changed': different('late_by_min', 'late_by_max'),
+            'current_due_changed': different('current_due'),
+            'previous': {key: prior[key] for key in changed}}

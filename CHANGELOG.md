@@ -15,6 +15,8 @@ identifies the package built from that revision.
 
 - Find stale observations ready to report again with `review-rechecks`. See missing approvals, inherited holds and the effort allowed at the current cutoff.
 
+- Compare two evidence revisions with `commitment-outcomes --since-revision` to find changed verdicts and delays even when the totals stay the same.
+
 - Review deadline risks across a whole offline handoff with `review_handoff.py --deadlines`. Each dated task distinguishes forecasts from reported completion and shows the possible delay.
 
 - Preview lost approvals, newly required work checks and schedule changes before changing prerequisites or retracting an output.
