@@ -40,6 +40,13 @@ Role pools share the total worker limit. A zero-slot role makes its unfinished a
 
 ## Changes, exceptions and recovery
 
+To see what would resume if several exceptions closed together, try
+`preview-resolve source input --revision N` with open exception keys.
+Check `newly_scheduled` and `remaining_holds` for the affected work. A task
+can still lack staff or need approval after its last hold clears. The preview
+omits the selected exceptions from its forecast and records no resolution.
+Use `resolve` separately for each actual decision, checking the current revision.
+
 Before changing prerequisites or retracting an accepted output, run
 `preview-depend build --on requirements --revision N` with your proposed prerequisites
 or `preview-retract build --revision N` at the saved revision you want to review.

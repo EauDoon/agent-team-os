@@ -252,6 +252,39 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(self.call('show')['forecast']['accepted'], ['design', 'memo', 'spec'])
         self.assertEqual(self.call('history')['events'][0]['detail']['acceptance_removed'], ['build', 'review'])
 
+    def test_preview_overlapping_exceptions_and_compare_recorded_schedule(self):
+        self.edit(1, 'workers', 3)
+        self.edit(2, 'deadline', 'review', 2)
+        self.edit(3, 'open', 'spec', 'source', '--owner', 'author')
+        self.edit(4, 'open', 'build', 'input', '--owner', 'maker')
+        original = self.db.read_bytes()
+        partial = self.call('preview-resolve', 'source')
+        self.assertEqual(partial['remaining_holds'], {'input': ['build', 'review']})
+        self.assertEqual(partial['newly_scheduled'], ['design', 'spec'])
+        self.assertFalse(partial['after_complete'])
+        both = self.call('preview-resolve', 'input', 'source')
+        self.assertEqual(both['newly_scheduled'], ['build', 'design', 'review', 'spec'])
+        self.assertTrue(both['after_complete'])
+        self.assertEqual(both['after_finish'], 3)
+        self.assertEqual(both['impact']['newly_late'], ['review'])
+        for bad in ('source', 'unknown'):
+            self.call('preview-resolve', 'source', bad, ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+        self.edit(5, 'resolve', 'source')
+        self.call('preview-resolve', 'source', ok=False)
+        self.edit(6, 'resolve', 'input')
+        actual = self.call('compare', 'baseline', '--revision', 5)
+        self.assertEqual(both['impact']['assignments_changed'], actual['assignments_changed'])
+        self.assertEqual(self.call('preview-resolve', 'source', 'input', '--revision', 5), both)
+
+    def test_lifting_a_hold_does_not_supply_missing_staff(self):
+        self.edit(1, 'staff', 'Maker', 0)
+        self.edit(2, 'open', 'build', 'input', '--owner', 'maker')
+        preview = self.call('preview-resolve', 'input')
+        self.assertEqual(preview['newly_scheduled'], [])
+        self.assertEqual(preview['remaining_holds'], {})
+        self.assertEqual(preview['impact']['assignments_changed']['build']['after']['status'], 'unstaffed')
+
     def test_multiple_owned_exceptions_hold_until_last_resolution(self):
         self.edit(1, 'open', 'spec', 'e1', '--owner', 'author')
         self.edit(2, 'open', 'spec', 'e2', '--owner', 'reviewer')
