@@ -135,7 +135,12 @@ def run(db, args, head, study):
     evidence, calendar = opening['evidence_revision'], opening['calendar_revision']
     original = study(evidence, calendar, None)
     if original['status'] != 'shortfall' or proof(original) != opening['proof']:
-        raise RecordError('original discrepancy no longer matches the opening evidence')
+        # Historical openings used the earliest stated finish even when a
+        # later amendment corrected it. Reproduce that exact receipt only for
+        # the opening check. Current reviews always use the corrected bounds.
+        original = study(evidence, calendar, None, legacy_bounds=True)
+        if original['status'] != 'shortfall' or proof(original) != opening['proof']:
+            raise RecordError('original discrepancy no longer matches the opening evidence')
     as_of = getattr(args, 'as_of', None)
     as_of = head if as_of is None else as_of
     opened_rows = {checkpoint(row): row for row in original['increments']}

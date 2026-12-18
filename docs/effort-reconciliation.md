@@ -48,6 +48,14 @@ Use a correction only when supported by the operator's evidence. A shortfall can
 
 The evidence and calendar revisions belong to the same scenario and may differ in either order. The comparison applies the selected total workers, per-role caps and inclusive outage windows to the entire evidence period. Earlier or later plan edits do not create a historical roster. The method follows effective restores and inherited fork history. An amendment supersedes its own report. Every positive increment is measured against its preceding cumulative balance. A spent unit occupies one wave for its task after its previous checkpoint and any known prerequisite acceptance. Completion evidence can tighten the upper wave for earlier cumulative work; delivery at a wave does not establish that someone worked during that exact wave. Each increment identifies its original checkpoint, its effective report (including an amendment on a fork), and the report that supplied its upper bound. Look up these scenario and revision pairs in local history.
 
+If several reports repeat the same completed effort, an amendment to its
+exact finish can move the upper bound earlier or later within the original
+completion window. The corrected date cannot extend a different checkpoint
+or move earlier work into a later round of rework. The original revision still
+replays with its earlier date. A case opened under the former calculation
+retains its original receipt. Reviewing it applies the corrected calculation
+to the selected evidence.
+
 The calculation divides time only where a work window or outage starts or ends. In each period, an increment can occupy at most one unit per wave, all increments of a role share its capacity, and all roles share the total workers. Integral maximum flow computes how many units can fit. The returned wave spans realize that allocation without expanding a long calendar. Validate a placement by counting the units per increment and checking task, role and global occupancy in each period.
 
 The comparison uses local planning and reporting evidence. It does not change the observations or establish a timesheet, historical headcount, or cause of a discrepancy. For the separate question of delivery against promised dates, use the [commitment retrospective](commitment-outcomes.md).
