@@ -59,4 +59,24 @@ The recipient checks the exact file digest and independently derives forecasts f
 
 ## Deadline bounds
 
+Review every dated task in the range in one command.
+
+```sh
+python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256 --deadlines
+```
+
+Each revision lists the numeric task alias, due wave, status and delay bounds
+for dates in force at that revision. A cleared date disappears from the next
+list. The list is empty when no dates apply. The reader verifies the whole
+handoff before returning any rows.
+
+- Read `basis` first. A `forecast` projects scheduled work. An `observation`
+  uses reported completion evidence. A blocked task or approval without
+  completion evidence can have an `unavailable` basis and an `unknown` result.
+- An `assessment` of `late` means even the minimum delay is positive.
+  `on_time` means the maximum delay is zero. An `uncertain` interval covers
+  both on-time and late possibilities.
+- For the original due date across subsequent changes, use the planner's
+  [commitment outcomes](commitment-outcomes.md) in the source workspace.
+
 A completion interval can prove that an assignment was late even when the exact delay is unknown. A task unfinished at wave three and reported complete by wave five, with a deadline at wave two, is at least two and at most three waves late. Its row reports `late_by_min: 2`, `late_by_max: 3`, and `late_by: null`. The planner includes the assignment in its late list. When a deadline falls inside the completion interval, the historical outcome remains uncertain.
