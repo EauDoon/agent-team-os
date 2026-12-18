@@ -521,6 +521,16 @@ def compare_forecasts(left, right):
     return {**compare(left, right), key: {'before': left[key], 'after': right[key]}}
 
 
+def apply_change(state, args):
+    """Keep the same acceptance timestamps in forecasts and recorded decisions."""
+    accepted = set(state['accepted'])
+    change(state, args)
+    removed = accepted - set(state['accepted'])
+    for key in removed:
+        state.get('accepted_wave', {}).pop(key, None)
+    return sorted(removed)
+
+
 def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
@@ -606,13 +616,23 @@ def run(args):
             return {'scenario': name, 'revision': revision, **deadline_extension(state, args.assignment, args.latest)}
         if args.command == 'deadline-check':
             return {'scenario': name, 'revision': revision, **deadline_check(state, args.role_slot)}
-        if args.command in ('preview-effort', 'preview-observation', 'preview-amend'):
+        if args.command in ('preview-effort', 'preview-observation', 'preview-amend',
+                            'preview-depend', 'preview-retract'):
             before = forecast(state)
             original = encode(state)
             if args.command in ('preview-observation', 'preview-amend'):
                 record, source_digest = load_json_snapshot(args.record)
                 detail = observe(state, record, amend=args.command == 'preview-amend')
                 detail['source_sha256'] = source_digest
+            elif args.command in ('preview-depend', 'preview-retract'):
+                # Observations are changed in place when dependencies are invalidated.
+                state = json.loads(original)
+                operation = args.command.removeprefix('preview-')
+                proposed = argparse.Namespace(**{**vars(args), 'command': operation})
+                detail = {'assignment': args.assignment, 'operation': operation,
+                          'acceptance_removed': apply_change(state, proposed)}
+                if operation == 'depend':
+                    detail['on'] = sorted(args.on)
             else:
                 detail = {'assignment': args.assignment, 'previous_estimate': state['efforts'].get(args.assignment, 1),
                           'proposed_estimate': args.waves}
@@ -620,6 +640,9 @@ def run(args):
             if encode(state) == original:
                 raise RecordError('operation leaves the scenario unchanged')
             after = forecast(state)
+            if args.command in ('preview-depend', 'preview-retract'):
+                detail['new_rechecks'] = sorted(set(after['unestimated_assignments']) -
+                                                 set(before['unestimated_assignments']))
             return {'scenario': name, 'revision': revision, **detail,
                     'before_finish': before['scheduled_finish'], 'after_finish': after['scheduled_finish'],
                     'before_complete': before['complete_forecast'], 'after_complete': after['complete_forecast'],
@@ -664,9 +687,7 @@ def run(args):
             if db.execute('PRAGMA user_version').fetchone()[0] == LEGACY_FORMAT:
                 db.execute(f'PRAGMA user_version={OBSERVATION_FORMAT}')
         else:
-            change(state, args)
-            for key in original_accepted - set(state['accepted']):
-                state.get('accepted_wave', {}).pop(key, None)
+            apply_change(state, args)
         if encode(state) == before:
             raise RecordError('operation leaves the scenario unchanged')
         detail['acceptance_removed'] = sorted(original_accepted - set(state['accepted']))
@@ -698,6 +719,8 @@ def parser():
         'init': 'import a validated routing plan into a new workspace',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
+        'preview-depend': 'preview approvals and work affected by replacing direct prerequisites',
+        'preview-retract': 'preview approvals and work affected by retracting one output',
         'preview-effort': 'preview one effort estimate and its effects on peers and deadlines',
         'preview-amend': 'forecast a correction to the latest report at its original wave',
         'preview-observation': 'forecast the effect of a cumulative work report before recording it',
@@ -769,20 +792,22 @@ def parser():
     sub['restore'].add_argument('from_revision', type=int)
     for key in ('staff', 'outage', 'remove-outage'):
         sub[key].add_argument('role')
-    for key in ('effort', 'deadline', 'accept', 'retract', 'depend', 'open', 'clear-deadline'):
+    for key in ('effort', 'deadline', 'accept', 'retract', 'depend', 'open', 'clear-deadline',
+                'preview-depend', 'preview-retract'):
         sub[key].add_argument('assignment')
     for key in ('workers', 'staff'):
         sub[key].add_argument('count', type=int)
     sub['effort'].add_argument('waves', type=int)
     sub['preview-effort'].add_argument('assignment')
     sub['preview-effort'].add_argument('waves', type=int)
-    for key in ('preview-effort', 'preview-observation', 'preview-amend'):
+    for key in ('preview-effort', 'preview-observation', 'preview-amend', 'preview-depend', 'preview-retract'):
         sub[key].add_argument('--revision', type=int, help='pin an existing scenario revision')
     sub['deadline'].add_argument('wave', type=int)
     for key in ('outage', 'remove-outage'):
         sub[key].add_argument('first', type=int)
         sub[key].add_argument('last', type=int)
-    sub['depend'].add_argument('--on', action='append', default=[], help='direct prerequisite (repeatable)')
+    for key in ('depend', 'preview-depend'):
+        sub[key].add_argument('--on', action='append', default=[], help='direct prerequisite (repeatable)')
     for key in ('open', 'resolve'):
         sub[key].add_argument('key')
     sub['open'].add_argument('--owner', required=True)
