@@ -78,6 +78,34 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(result['forecast']['scheduled_finish'], 5)
         self.assertEqual(self.call('list')['scenarios'], [{'scenario': 'baseline', 'revision': 1}])
 
+    def test_preview_joint_staffing_matches_a_fork_and_rejects_partial_proposals(self):
+        self.edit(1, 'staff', 'Analyst', 0)
+        self.edit(2, 'staff', 'Maker', 0)
+        self.edit(3, 'deadline', 'review', 2)
+        original = self.db.read_bytes()
+        cmd = ('preview-staffing', '--revision', 4)
+        for role in ('Analyst', 'Maker'):
+            self.assertFalse(self.call(*cmd, '--staff', role, 2)['after_complete'])
+        for bad in ((), ('--workers', 1, '--workers', 2), ('--staff', 'Maker', 0),
+                    ('--staff', 'Maker', 1, '--staff', 'Maker', 2), ('--staff', 'Maker', 'many'),
+                    ('--workers', 2, '--staff', 'Missing', 1), ('--staff', 'Maker', -1)):
+            self.call(*cmd, *bad, ok=False)
+        proposal = (*cmd, '--workers', 2, '--staff', 'Analyst', 2, '--staff', 'Maker', 2)
+        preview = self.call(*proposal)
+        self.assertTrue(preview['after_complete'])
+        self.assertEqual(preview['after_finish'], 3)
+        self.assertEqual(preview['impact']['newly_late'], ['review'])
+        self.assertEqual(self.db.read_bytes(), original)
+
+        self.call('fork', 'trial', '--revision', 4, *self.actor)
+        self.edit(1, 'workers', 2, scenario='trial')
+        self.edit(2, 'staff', 'Analyst', 2, scenario='trial')
+        self.edit(3, 'staff', 'Maker', 2, scenario='trial')
+        comparison = self.call('compare', 'trial')
+        self.assertEqual(preview['impact'], {key: comparison[key] for key in preview['impact']})
+        self.edit(4, 'workers', 3)
+        self.assertEqual(self.call(*proposal), preview)
+
     def test_preview_effort_replays_a_saved_revision_without_writing(self):
         self.edit(1, 'workers', 3)
         self.edit(2, 'deadline', 'review', 3)

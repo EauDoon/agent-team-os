@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Test the combined schedule and deadline effects of staffing several roles and changing the worker count with `preview-staffing`.
+
 - Review lost approvals, work and reopened holds with `preview-restore`. Use its digest to restore only the reviewed snapshot from the reviewed state.
 
 - Preview which tasks can resume and which deadlines slip when closing several exceptions together with `preview-resolve`.
