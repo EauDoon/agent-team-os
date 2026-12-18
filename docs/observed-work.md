@@ -58,6 +58,25 @@ Check `impact.unverified_completion_deadlines` in a preview or `unverified_compl
 - A retracted output or revised prerequisite marks previously observed, affected assignments `needs_recheck`. Actual effort remains recorded. The remaining total is unknown until every stale estimate is reviewed. Reaccept the applicable prerequisites and submit a new observation, including at the existing cutoff if no additional work occurred. An explicit acceptance then releases downstream work. Use `history` for the input digest and decisions.
 - A first observation pins the assignment's original estimate for its variance. `expected_variance` is observed plus remaining effort minus that estimate. The forecast reports `unestimated_assignments` for invalidated estimates, `unforecastable_deadlines` for unschedulable unfinished work, and `unverified_completion_deadlines` for finished work with insufficient date evidence.
 
+## Resume after a withdrawal
+
+Run `python3 scripts/planner.py team.sqlite review-rechecks` to find the stale
+observations you can report again now. Add `--revision N` to inspect a saved
+cutoff. The command leaves the workspace unchanged.
+
+If requirements, build and review were all observed and accepted in that
+order, withdrawing requirements leaves just requirements in `ready`. Each
+`blocked` item lists the missing direct approvals and every open exception
+that affects it, including inherited holds. Recheck requirements, accept
+the output when appropriate, then run the command again for build.
+
+For a ready item, `spent` and `maximum_spent` bound the cumulative effort you
+can report at `through_wave`. These bounds reflect elapsed time and known
+approvals. They do not establish work performed or available staffing.
+A blocked item has no maximum until its blockers clear. Supply a fresh
+remaining estimate. Use `preview-observation` on the whole report before
+recording it with the reviewed revision. One blocked row rejects the report.
+
 ## Upgrade and recover
 
 The first successful observation upgrades the workspace from SQLite application format 1 to format 2 in the same transaction. Before adopting observations, make a closed-database backup if older operators need a 2.0.0-readable copy. A 2.0.0 binary rejects upgraded databases. Version 2.1 reads both formats and can replay, restore or fork pre-upgrade revisions. Restoring an early revision preserves the database format and intervening history.
