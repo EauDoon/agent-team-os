@@ -72,6 +72,48 @@ class ReconciliationCLI(unittest.TestCase):
         self.assertEqual(self.check(1, 1)['status'], 'no_reported_effort')
         self.check(2**64, 1, ok=False)
 
+    def test_restatement_moves_the_same_finish_but_does_not_relax_an_earlier_checkpoint(self):
+        self.edit(1, 'outage', 'Maker', 1, 2)
+        done = dict(id='build', spent=1, remaining=0)
+        self.record(2, 4, [dict(done, completed_wave=1)])
+        self.record(3, 5, [done])
+        self.record(4, 6, [done])
+        self.assertEqual(self.check(5, 2)['status'], 'shortfall')
+        self.record(5, 6, [dict(done, completed_wave=3)], amend=True)
+        result = self.check(6, 2)
+        self.assertEqual(result['status'], 'fits')
+        row, = result['increments']
+        self.assertEqual((row['last'], row['upper_bound_source']['revision']), (3, 6))
+        self.record(6, 6, [dict(done, completed_wave=2)], amend=True)
+        self.assertEqual(self.check(7, 2)['status'], 'shortfall')
+        self.record(7, 8, [dict(done, spent=2, completed_wave=8)])
+        self.assertEqual(self.check(8, 2)['status'], 'shortfall')
+        self.edit(8, 'restore', 6)
+        self.assertEqual(self.check(9, 2)['increments'], result['increments'])
+        self.assertEqual(self.check(5, 2)['status'], 'shortfall')
+
+    def test_old_case_replays_its_original_receipt_then_uses_corrected_finish(self):
+        from unittest.mock import patch
+        from scripts import planner
+
+        self.edit(1, 'outage', 'Maker', 1, 2)
+        done = dict(id='build', spent=1, remaining=0)
+        self.record(2, 4, [dict(done, completed_wave=1)])
+        self.record(3, 5, [done])
+        self.record(4, 5, [dict(done, completed_wave=3)], amend=True)
+        # Create the case with the former upper-bound calculation only.
+        command = planner.parser().parse_args([str(self.db), 'effort-case', 'open', 'early',
+                                               '--owner', 'lead', '--expect', '5', '--evidence-revision', '5',
+                                               '--calendar-revision', '2', *self.actor])
+        current = planner.report_increments
+        with patch.object(planner, 'report_increments',
+                          side_effect=lambda *args, **kw: current(*args, legacy_bounds=True)):
+            entry = planner.run(command)['event']
+        self.assertEqual(entry['proof']['shortfall'], 1)
+        self.assertTrue(self.call('effort-case', 'review', 'early')['eligible_evidence'])
+        self.edit(5, 'effort-case', 'close', 'early')
+        self.assertEqual(self.call('effort-case', 'show', 'early')['case']['opening'], entry)
+
     def test_burst_loses_capacity_even_with_enough_total_calendar(self):
         rows = [dict(id=key, spent=0, remaining=4) for key in ('approval', 'build')]
         self.record(1, 1, rows)
