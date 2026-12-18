@@ -23,7 +23,7 @@ if __package__:
     from .deadline_check import deadline_check, settled_target
     from .deadline_extension import deadline_extension
     from .planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
-                                 observe, open_holds, review_transfer, short_text)
+                                 observe, open_holds, review_rechecks, review_transfer, short_text)
     from .version import add_version_flag
     from .workflows import RecordError
 else:
@@ -37,7 +37,7 @@ else:
     from deadline_check import deadline_check, settled_target
     from deadline_extension import deadline_extension
     from planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
-                                 observe, open_holds, review_transfer, short_text)
+                                 observe, open_holds, review_rechecks, review_transfer, short_text)
     from version import add_version_flag
     from workflows import RecordError
 
@@ -660,6 +660,8 @@ def run(args):
                     'impact': compare_forecasts(before, after)}
         if args.command == 'handoff-map':
             return {'scenario': name, 'revision': revision, **review_handoff.alias_map(state)}
+        if args.command == 'review-rechecks':
+            return {'scenario': name, 'revision': revision, **review_rechecks(state)}
         if args.command == 'show':
             return {'scenario': name, 'revision': revision, 'source_sha256': state['source_sha256'],
                     'plan': state['plan'], 'forecast': forecast(state)}
@@ -728,6 +730,7 @@ def parser():
         'handoff-map': 'look up task and role aliases privately in the local workspace',
         'handoff': 'export portable forecast evidence for a pinned range of scenario revisions',
         'init': 'import a validated routing plan into a new workspace',
+        'review-rechecks': 'find stale observations ready for a new report and the holds or approvals still needed',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
         'preview-depend': 'preview approvals and work affected by replacing direct prerequisites',
@@ -794,7 +797,7 @@ def parser():
         sub[key].add_argument('--reason', required=True, help='reason for the decision')
     for key in (*MUTATIONS, 'adopt-date', 'transfer-role', 'accept-batch', 'recall-signoff'):
         sub[key].add_argument('--expect', type=int, required=True, help='expected current scenario revision')
-    for key in ('show', 'history', 'compare', 'fork', 'review-date'):
+    for key in ('show', 'history', 'compare', 'fork', 'review-date', 'review-rechecks'):
         sub[key].add_argument('--revision', type=int, required=key == 'fork', help='source scenario revision')
     sub['history'].add_argument('--limit', type=int, default=50)
     sub['fork'].add_argument('target')

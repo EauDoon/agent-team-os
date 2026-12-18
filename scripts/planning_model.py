@@ -177,6 +177,39 @@ def change(state, args):
         raise RecordError('unknown planning operation')
 
 
+def observation_start(state, parents, previous_wave):
+    """Additional effort must follow both the prior report and known approvals."""
+    accepted = state.get('accepted_wave', {})
+    return max([previous_wave] + [accepted.get(parent, 0) for parent in parents])
+
+
+def review_rechecks(state):
+    """Find invalidated observations eligible for a fresh report at this cutoff."""
+    cutoff = state.get('through_wave', 0)
+    tasks = assignments_by_id(state)
+    accepted = set(state['accepted'])
+    impacts = {key: downstream(tasks, {row['assignment']})
+               for key, row in state['exceptions'].items() if row['status'] == 'open'}
+    ready, blocked, items = [], [], {}
+    for key, row in sorted(state.get('observations', {}).items()):
+        if not row['needs_recheck']:
+            continue
+        parents = tasks[key]['depends_on']
+        missing = sorted(set(parents) - accepted)
+        holds = sorted(name for name, affected in impacts.items() if key in affected)
+        maximum = None
+        if missing or holds:
+            blocked.append(key)
+        else:
+            ready.append(key)
+            start = observation_start(state, parents, row['through_wave'])
+            maximum = row['spent'] + max(0, cutoff - start)
+        items[key] = {'previous_wave': row['through_wave'], 'spent': row['spent'],
+                      'maximum_spent': maximum, 'unaccepted_prerequisites': missing,
+                      'blocking_exceptions': holds}
+    return {'through_wave': cutoff, 'ready': ready, 'blocked': blocked, 'items': items}
+
+
 def observe(state, record, amend=False):
     """Apply a bounded cumulative report from the operator inside one revision."""
     if not isinstance(record, dict) or set(record) != {'through_wave', 'assignments'}:
@@ -226,9 +259,8 @@ def observe(state, record, amend=False):
                 raise RecordError('use amend to correct an existing observation at this wave')
             previous_spent, previous_wave = old.get('spent', 0), old.get('through_wave', 0)
             previous_remaining = old.get('remaining')
-        prerequisite_wave = max((state.get('accepted_wave', {}).get(parent, 0)
-                                 for parent in parents), default=0)
-        elapsed = max(0, through - max(previous_wave, prerequisite_wave))
+        start = observation_start(state, parents, previous_wave)
+        elapsed = max(0, through - start)
         if not previous_spent <= spent <= previous_spent + elapsed:
             raise RecordError('spent effort conflicts with earlier work or available elapsed waves')
         # A correction can withdraw a mistaken reopening or additional effort.
@@ -253,7 +285,7 @@ def observe(state, record, amend=False):
                 completed_by = prior_finish['completed_by_wave']
                 completed = prior_finish['completed_wave']
             else:
-                earliest = max(1, max(previous_wave, prerequisite_wave) + spent - previous_spent)
+                earliest = max(1, start + spent - previous_spent)
                 if previous_remaining and not recheck:
                     earliest = max(earliest, previous_wave + 1)
                 completed_by = through
