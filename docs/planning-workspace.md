@@ -56,6 +56,15 @@ need to review again. Check the forecast under `impact` for downstream effects.
 Neither preview writes a revision. To proceed, use the same arguments with
 `depend` or `retract` and pass the reviewed revision as `--expect N`.
 
+Before restoring revision 3 from revision 7, run `preview-restore 3 --revision 7`.
+Check the approvals lost and regained, changed observations and reopened or
+removed holds. A shorter schedule can mean a deadline became unforecastable.
+To apply that exact decision, use `restore 3 --expect 7 --review-sha256 DIGEST`
+with the returned `review_sha256` and your actor and reason. The optional
+digest covers both snapshots, their revisions and the scenario. A different
+target requires a fresh review when using the digest. Restoring keeps all
+historical revisions and leaves the separate effort case journal intact.
+
 Every edit requires `--actor NAME --reason TEXT --expect REVISION`. The expected revision guards against stale writes across processes. A rejected edit leaves the current revision intact. Read the latest decision before retrying. Actor and owner labels are supplied by operators. Keep the workspace in trusted local storage with appropriate filesystem access.
 
 | Operator decision | Behavior |
