@@ -332,6 +332,21 @@ def compare_frames(before, after):
                                                         {k: after['forecast'][k] for k in SUMMARY})}
 
 
+def task_row(frame, alias):
+    """Follow this revision's prerequisites to find direct and inherited holds."""
+    tasks = frame['inputs']['tasks']
+    integer(alias, 1, len(tasks))
+    pending, seen = [alias], set()
+    while pending:
+        key = pending.pop()
+        if key not in seen:
+            seen.add(key)
+            pending.extend(tasks[key - 1]['depends_on'])
+    return {'revision': frame['revision'], 'decision': frame['decision'],
+            'inputs': tasks[alias - 1], 'forecast': frame['forecast']['tasks'][alias - 1],
+            'hold_sources': sorted(key for key in seen if tasks[key - 1]['open_exceptions'])}
+
+
 def deadline_rows(frame):
     """Join numeric task aliases to the verified forecast for this revision."""
     rows = []
@@ -357,6 +372,8 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--deadlines', action='store_true',
                        help='review dated tasks, forecast or completion evidence and delay bounds across the range')
+    group.add_argument('--task', type=int, metavar='N',
+                       help='trace a numeric task and the sources of its holds across every revision')
     group.add_argument('--revision', type=int)
     group.add_argument('--compare', type=int, nargs=2, metavar=('BEFORE', 'AFTER'))
     args = parser.parse_args()
@@ -366,6 +383,8 @@ def main():
             left, right = args.compare
             demand(left in frames and right in frames)
             result = compare_frames(frames[left], frames[right])
+        elif args.task is not None:
+            result = {'task': args.task, 'timeline': [task_row(frame, args.task) for frame in frames.values()]}
         elif args.deadlines:
             result = {'timeline': [{'revision': rev, 'decision': frame['decision'],
                                     'deadlines': deadline_rows(frame)} for rev, frame in frames.items()]}

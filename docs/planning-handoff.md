@@ -57,6 +57,21 @@ Source names, objectives, briefs, output names, paths, scenario names, actor nam
 
 The recipient checks the exact file digest and independently derives forecasts from the numeric inputs. A matching digest proves agreement with the retained bytes. Publisher identity and the truth of an operator's reports require separate evidence. Each frame describes the recorded operation category and modeled state. Replaying forecasts cannot reconstruct the omitted decision arguments or authenticate the private history. The recipient tool opens no planning database and applies no decisions.
 
+## Follow one task
+
+To find a temporary hold even when the first and last forecasts agree, run
+
+```sh
+python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256 --task 1
+```
+
+Each row shows the selected task’s inputs and forecast at one revision,
+including revisions with no deadline. `hold_sources` lists task numbers
+with open exceptions on the selected task or any of its prerequisites.
+Each source appears once, even if several dependency paths reach it.
+An empty list can still accompany a delay from staffing or pending approval.
+Consult the same revision with `--revision` to review other tasks.
+
 ## Deadline bounds
 
 Review every dated task in the range in one command.
