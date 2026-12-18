@@ -18,7 +18,7 @@ if __package__:
     from .author import write_new_text
     from .check import MAX_BYTES, load_json_snapshot
     from .effort_reconciliation import MAX_INCREMENTS, reconcile
-    from .commitment_outcomes import commitment_outcomes
+    from .commitment_outcomes import commitment_outcomes, compare_outcomes
     from . import effort_cases, review_handoff
     from .deadline_check import deadline_check, settled_target
     from .deadline_extension import deadline_extension
@@ -31,7 +31,7 @@ else:
     from author import write_new_text
     from check import MAX_BYTES, load_json_snapshot
     from effort_reconciliation import MAX_INCREMENTS, reconcile
-    from commitment_outcomes import commitment_outcomes
+    from commitment_outcomes import commitment_outcomes, compare_outcomes
     import effort_cases
     import review_handoff
     from deadline_check import deadline_check, settled_target
@@ -608,8 +608,18 @@ def run(args):
             return effort_cases.run(db, args, revision, study)
         if args.command == 'commitment-outcomes':
             anchor, committed = load(db, name, args.commitment_revision)
-            changes, reset = outcome_history(db, name, anchor, revision)
-            return commitment_outcomes(name, anchor, committed, revision, state, changes, reset)
+
+            def grade(at, snapshot):
+                changes, reset = outcome_history(db, name, anchor, at)
+                return commitment_outcomes(name, anchor, committed, at, snapshot, changes, reset)
+
+            result = grade(revision, state)
+            if args.since_revision is not None:
+                if not anchor <= args.since_revision <= revision:
+                    raise RecordError('comparison must be between the commitment and evidence revisions')
+                earlier = grade(*load(db, name, args.since_revision))
+                result['comparison'] = compare_outcomes(earlier, result)
+            return result
         if args.command in ('review-date', 'adopt-date'):
             if args.command == 'adopt-date' and args.expect != revision:
                 raise RecordError('stale revision; review the current destination and retry')
@@ -771,6 +781,8 @@ def parser():
     effort_cases.arguments(sub['effort-case'])
     sub['effort-reconciliation'].add_argument('--revision', type=int, required=True, help='evidence revision')
     sub['effort-reconciliation'].add_argument('--calendar-revision', type=int, required=True)
+    sub['commitment-outcomes'].add_argument('--since-revision', type=int,
+                                             help='compare the same commitments at an earlier evidence revision')
     sub['commitment-outcomes'].add_argument('--commitment-revision', type=int, required=True)
     sub['commitment-outcomes'].add_argument('--revision', type=int, required=True,
                                              help='pinned evidence revision in this scenario')

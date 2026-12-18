@@ -36,6 +36,30 @@ python3 scripts/planner.py review.sqlite commitment-outcomes --commitment-revisi
 
 At revision 12 the possible review finish is wave 1 through 5 and the original due date is 3. The possible delay is zero to two waves, so the verdict is indeterminate. The earlier pinned review still reports one wave late. Revision 13 recovers that evidence. The outcome command opens the database read-only and requires both revisions from the same scenario.
 
+## Find changes after a correction
+
+After the exercise above, compare the same commitments before and after
+the correction in one read-only transaction.
+
+```sh
+python3 scripts/planner.py review.sqlite commitment-outcomes --commitment-revision 7 --since-revision 11 --revision 12
+```
+
+Review moves from missed to indeterminate. Look in
+`comparison.now_indeterminate` for its name, `comparison.previous.review`
+for the earlier evidence, and `assignments.review` for the corrected interval.
+The original due wave remains 3.
+
+The earlier evidence revision must fall between the commitment and final
+revisions, inclusive. `newly_met` and `newly_missed` identify individual
+verdict changes even if two corrections cancel out in the totals.
+`delay_bounds_changed` includes changes in the size or certainty of a delay.
+`current_due_changed` identifies moves to the present target, including
+cleared dates. A date move alone cannot change a verdict on the original
+commitment. `previous` includes only the rows that changed. The comparison
+reads both histories, including any restores, and can take longer on large
+workspaces.
+
 ## Assess the evidence
 
 - The cohort includes each outstanding dated assignment at the commitment revision. Work already accepted or reported complete there is excluded. Later-added deadlines stay outside the cohort. A changed date appears in `current_due`.
