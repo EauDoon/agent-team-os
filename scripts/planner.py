@@ -638,13 +638,23 @@ def run(args):
         if args.command == 'deadline-check':
             return {'scenario': name, 'revision': revision, **deadline_check(state, args.role_slot)}
         if args.command in ('preview-effort', 'preview-observation', 'preview-amend',
-                            'preview-depend', 'preview-retract'):
+                            'preview-depend', 'preview-retract', 'preview-resolve'):
             before = forecast(state)
             original = encode(state)
             if args.command in ('preview-observation', 'preview-amend'):
                 record, source_digest = load_json_snapshot(args.record)
                 detail = observe(state, record, amend=args.command == 'preview-amend')
                 detail['source_sha256'] = source_digest
+            elif args.command == 'preview-resolve':
+                if len(set(args.keys)) != len(args.keys):
+                    raise RecordError('select each exception only once')
+                # Omit the selected holds in memory. Do not invent a resolution or an actor.
+                state = json.loads(original)
+                for key in args.keys:
+                    if key not in before['exception_impact']:
+                        raise RecordError('exception is unknown or already resolved')
+                    del state['exceptions'][key]
+                detail = {'selected': sorted(args.keys)}
             elif args.command in ('preview-depend', 'preview-retract'):
                 # Observations are changed in place when dependencies are invalidated.
                 state = json.loads(original)
@@ -661,6 +671,13 @@ def run(args):
             if encode(state) == original:
                 raise RecordError('operation leaves the scenario unchanged')
             after = forecast(state)
+            if args.command == 'preview-resolve':
+                affected = set().union(*(before['exception_impact'][key] for key in args.keys))
+                detail['remaining_holds'] = {
+                    key: sorted(overlap) for key, tasks in after['exception_impact'].items()
+                    if (overlap := affected.intersection(tasks))}
+                detail['newly_scheduled'] = sorted(
+                    key for key in affected if after['assignments'][key]['status'] == 'scheduled')
             if args.command in ('preview-depend', 'preview-retract'):
                 detail['new_rechecks'] = sorted(set(after['unestimated_assignments']) -
                                                  set(before['unestimated_assignments']))
@@ -743,6 +760,7 @@ def parser():
         'review-rechecks': 'find stale observations ready for a new report and the holds or approvals still needed',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
+        'preview-resolve': 'forecast the result of lifting one or more open exceptions together',
         'preview-depend': 'preview approvals and work affected by replacing direct prerequisites',
         'preview-retract': 'preview approvals and work affected by retracting one output',
         'preview-effort': 'preview one effort estimate and its effects on peers and deadlines',
@@ -826,7 +844,9 @@ def parser():
     sub['effort'].add_argument('waves', type=int)
     sub['preview-effort'].add_argument('assignment')
     sub['preview-effort'].add_argument('waves', type=int)
-    for key in ('preview-effort', 'preview-observation', 'preview-amend', 'preview-depend', 'preview-retract'):
+    sub['preview-resolve'].add_argument('keys', nargs='+', help='distinct open exception keys')
+    for key in ('preview-effort', 'preview-observation', 'preview-amend', 'preview-depend',
+                'preview-retract', 'preview-resolve'):
         sub[key].add_argument('--revision', type=int, help='pin an existing scenario revision')
     sub['deadline'].add_argument('wave', type=int)
     for key in ('outage', 'remove-outage'):

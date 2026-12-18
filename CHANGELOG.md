@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Preview which tasks can resume and which deadlines slip when closing several exceptions together with `preview-resolve`.
+
 - Find stale observations ready to report again with `review-rechecks`. See missing approvals, inherited holds and the effort allowed at the current cutoff.
 
 - Compare two evidence revisions with `commitment-outcomes --since-revision` to find changed verdicts and delays even when the totals stay the same.
