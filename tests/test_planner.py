@@ -274,6 +274,29 @@ class PlannerCLI(unittest.TestCase):
         self.edit(4, 'accept', 'build', ok=False)
         self.assertEqual(self.source, self.input.read_bytes())
 
+    def test_preview_cascading_invalidation_matches_both_decisions(self):
+        self.edit(1, 'accept', 'spec')
+        self.observe(2, 2, [{'id': 'build', 'spent': 1, 'remaining': 0}])
+        for rev, key in enumerate(('build', 'design', 'review', 'memo'), 3):
+            self.edit(rev, 'accept', key)
+        for rev, action in ((7, ('depend', 'build', '--on', 'memo')), (9, ('retract', 'build'))):
+            original = self.db.read_bytes()
+            args = ('preview-' + action[0], *action[1:], '--revision', rev)
+            preview = self.call(*args)
+            self.assertEqual(preview['acceptance_removed'], ['build', 'review'])
+            self.assertEqual(preview['new_rechecks'], ['build'])
+            self.call('preview-depend', 'spec', '--on', 'review', ok=False)
+            self.call('preview-depend', 'build', '--on', 'spec', ok=False)
+            self.call('preview-retract', 'missing', ok=False)
+            self.assertEqual(self.db.read_bytes(), original)
+            self.edit(rev, *action)
+            self.assertEqual(self.call('show')['forecast']['accepted'], ['design', 'memo', 'spec'])
+            actual = self.call('compare', 'baseline', '--revision', rev, '--other-revision', rev + 1)
+            self.assertEqual(preview['impact'], {key: actual[key] for key in preview['impact']})
+            self.assertEqual(self.call(*args), preview)
+            self.edit(rev, *action, ok=False)
+            self.edit(rev + 1, 'restore', 7)
+
     def test_dependency_changes_visible_even_with_identical_timing(self):
         self.edit(1, 'depend', 'review', '--on', 'spec', '--on', 'design', '--on', 'build')
         cmp = self.call('compare', 'baseline', '--revision', 1)
