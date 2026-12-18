@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Review deadline risks across a whole offline handoff with `review_handoff.py --deadlines`. Each dated task distinguishes forecasts from reported completion and shows the possible delay.
+
 - Preview lost approvals, newly required work checks and schedule changes before changing prerequisites or retracting an output.
 
 - Preview corrections to recorded work at the original report wave and require the reviewed file digest when amending a plan.

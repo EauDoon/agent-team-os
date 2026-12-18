@@ -332,12 +332,31 @@ def compare_frames(before, after):
                                                         {k: after['forecast'][k] for k in SUMMARY})}
 
 
+def deadline_rows(frame):
+    """Join numeric task aliases to the verified forecast for this revision."""
+    rows = []
+    for alias, (task, result) in enumerate(zip(frame['inputs']['tasks'], frame['forecast']['tasks']), 1):
+        if task['due'] is None:
+            continue
+        low, high = result['late_by_min'], result['late_by_max']
+        if low is None:
+            basis, assessment = 'unavailable', 'unknown'
+        else:
+            basis = 'forecast' if result['status'] == 'scheduled' else 'observation'
+            assessment = 'late' if low > 0 else 'on_time' if high == 0 else 'uncertain'
+        rows.append({'task': alias, 'due': task['due'], 'status': result['status'],
+                     'basis': basis, 'assessment': assessment, 'late_by_min': low, 'late_by_max': high})
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_version_flag(parser)
     parser.add_argument('file', type=Path)
     parser.add_argument('--sha256', required=True, help='expected exact file digest from the operator')
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--deadlines', action='store_true',
+                       help='review dated tasks, forecast or completion evidence and delay bounds across the range')
     group.add_argument('--revision', type=int)
     group.add_argument('--compare', type=int, nargs=2, metavar=('BEFORE', 'AFTER'))
     args = parser.parse_args()
@@ -347,6 +366,9 @@ def main():
             left, right = args.compare
             demand(left in frames and right in frames)
             result = compare_frames(frames[left], frames[right])
+        elif args.deadlines:
+            result = {'timeline': [{'revision': rev, 'decision': frame['decision'],
+                                    'deadlines': deadline_rows(frame)} for rev, frame in frames.items()]}
         elif args.revision is not None:
             demand(args.revision in frames)
             result = frames[args.revision]
