@@ -663,13 +663,27 @@ def run(args):
         if args.command == 'deadline-check':
             return {'scenario': name, 'revision': revision, **deadline_check(state, args.role_slot)}
         if args.command in ('preview-effort', 'preview-observation', 'preview-amend',
-                            'preview-depend', 'preview-retract', 'preview-resolve'):
+                            'preview-depend', 'preview-retract', 'preview-resolve', 'preview-staffing'):
             before = forecast(state)
             original = encode(state)
             if args.command in ('preview-observation', 'preview-amend'):
                 record, source_digest = load_json_snapshot(args.record)
                 detail = observe(state, record, amend=args.command == 'preview-amend')
                 detail['source_sha256'] = source_digest
+            elif args.command == 'preview-staffing':
+                if len(args.workers) > 1 or len({role for role, _ in args.staff}) != len(args.staff):
+                    raise RecordError('specify the worker count and each role at most once')
+                # The original forecast references the role caps. Keep its comparison baseline intact.
+                state = json.loads(original)
+                if args.workers:
+                    change(state, argparse.Namespace(command='workers', count=args.workers[0]))
+                for role, count in args.staff:
+                    try:
+                        slots = int(count)
+                    except ValueError:
+                        raise RecordError('role capacity must be an integer') from None
+                    change(state, argparse.Namespace(command='staff', role=role, count=slots))
+                detail = {'workers': state['workers'], 'role_caps': state['role_caps']}
             elif args.command == 'preview-resolve':
                 if len(set(args.keys)) != len(args.keys):
                     raise RecordError('select each exception only once')
@@ -790,6 +804,7 @@ def parser():
         'review-rechecks': 'find stale observations ready for a new report and the holds or approvals still needed',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
+        'preview-staffing': 'forecast a worker count and multiple role capacities together',
         'preview-resolve': 'forecast the result of lifting one or more open exceptions together',
         'preview-depend': 'preview approvals and work affected by replacing direct prerequisites',
         'preview-retract': 'preview approvals and work affected by retracting one output',
@@ -878,9 +893,12 @@ def parser():
     sub['effort'].add_argument('waves', type=int)
     sub['preview-effort'].add_argument('assignment')
     sub['preview-effort'].add_argument('waves', type=int)
+    sub['preview-staffing'].add_argument('--workers', type=int, action='append', default=[], metavar='COUNT')
+    sub['preview-staffing'].add_argument('--staff', nargs=2, action='append', default=[],
+                                         metavar=('ROLE', 'COUNT'), help='repeat for distinct roles')
     sub['preview-resolve'].add_argument('keys', nargs='+', help='distinct open exception keys')
     for key in ('preview-effort', 'preview-observation', 'preview-amend', 'preview-depend',
-                'preview-retract', 'preview-resolve'):
+                'preview-retract', 'preview-resolve', 'preview-staffing'):
         sub[key].add_argument('--revision', type=int, help='pin an existing scenario revision')
     sub['deadline'].add_argument('wave', type=int)
     for key in ('outage', 'remove-outage'):
