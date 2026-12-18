@@ -27,6 +27,8 @@ identifies the package built from that revision.
 
 ### Fixed
 
+- Staffing reconciliation now uses a corrected completion date even when repeated reports had placed the same finish earlier.
+
 - Correcting a mistaken reopening back to the earlier effort restores the prior completion window and any exact finish.
 
 - Correcting a cumulative report keeps the known finish and deadline outcome of work already reported complete at an earlier checkpoint.

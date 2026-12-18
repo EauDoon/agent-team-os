@@ -408,7 +408,7 @@ def outcome_history(db, name, anchor, evidence):
     return changes, None
 
 
-def report_increments(db, name, revision, evidence, cohort_revision=None, tracked=None):
+def report_increments(db, name, revision, evidence, cohort_revision=None, tracked=None, *, legacy_bounds=False):
     """Recover effective historical checkpoints, including work inherited by forks."""
     increments = []
     amended = {}
@@ -469,12 +469,20 @@ def report_increments(db, name, revision, evidence, cohort_revision=None, tracke
                         continue
                     obs, effective_pin = amended.pop(key, (obs, pin))
                     last = obs['through_wave']
+                    completion = None
                     if obs['remaining'] == 0:
                         last = obs['completed_wave'] or obs['completed_by_wave']
+                        completion = (obs['spent'], obs['earliest_completion'], obs['completed_by_wave'])
                     upper_pin = effective_pin
-                    if key in latest_finish and latest_finish[key][0] < last:
-                        last, upper_pin = latest_finish[key]
-                    latest_finish[key] = last, upper_pin
+                    if key in latest_finish:
+                        bound, source, later_completion = latest_finish[key]
+                        # Consecutive reports can describe the same completion.
+                        # The corrected date can move in either direction within
+                        # its original window. Never extend a different checkpoint.
+                        same = completion is not None and completion == later_completion
+                        if bound < last or (same and not legacy_bounds and bound > last):
+                            last, upper_pin = bound, source
+                    latest_finish[key] = last, upper_pin, completion
                     if balances.get(key, 0) != obs['spent']:
                         raise RecordError('effective checkpoint balances do not reconcile')
                     balances[key] = obs['previous_spent']
@@ -505,10 +513,12 @@ def report_increments(db, name, revision, evidence, cohort_revision=None, tracke
     return list(reversed(increments)), trace
 
 
-def effort_study(db, name, evidence_revision, calendar_revision, cohort_revision=None, tracked=None):
+def effort_study(db, name, evidence_revision, calendar_revision, cohort_revision=None, tracked=None,
+                 *, legacy_bounds=False):
     revision, evidence = load(db, name, evidence_revision)
     _, calendar = load(db, name, calendar_revision)
-    increments, trace = report_increments(db, name, revision, evidence, cohort_revision, tracked)
+    increments, trace = report_increments(db, name, revision, evidence, cohort_revision, tracked,
+                                          legacy_bounds=legacy_bounds)
     study = {'status': 'scope_limit'} if increments is None else reconcile(calendar, increments)
     return {'scenario': name, 'revision': revision, 'calendar_revision': calendar_revision,
             'workers': int(calendar['workers']), 'role_caps': calendar['role_caps'],
@@ -592,8 +602,9 @@ def run(args):
                 db.execute(f'PRAGMA user_version={ROLE_TRANSFER_FORMAT}')
             return append(db, name, revision + 1, args, candidate, review)
         if args.command == 'effort-case':
-            def study(evidence_revision, calendar_revision, cohort_revision, tracked=frozenset()):
-                return effort_study(db, name, evidence_revision, calendar_revision, cohort_revision, tracked)
+            def study(evidence_revision, calendar_revision, cohort_revision, tracked=frozenset(), *, legacy_bounds=False):
+                return effort_study(db, name, evidence_revision, calendar_revision, cohort_revision, tracked,
+                                    legacy_bounds=legacy_bounds)
             return effort_cases.run(db, args, revision, study)
         if args.command == 'commitment-outcomes':
             anchor, committed = load(db, name, args.commitment_revision)
