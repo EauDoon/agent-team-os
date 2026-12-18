@@ -784,6 +784,42 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(result.returncode, 0 if ok else 1, (result.stdout, result.stderr))
         return json.loads(result.stdout)
 
+    def test_detached_deadline_timeline_separates_forecasts_from_observations(self):
+        self.edit(1, 'deadline', 'spec', 3)
+        self.edit(2, 'deadline', 'build', 1)
+        done = {'id': 'spec', 'spent': 2, 'remaining': 0}
+        self.observe(3, 5, [done])
+        self.observe(4, 5, [dict(done, completed_wave=4)], amend=True)
+        self.edit(5, 'clear-deadline', 'spec')
+        self.edit(6, 'accept', 'spec')
+        self.edit(7, 'accept', 'build')
+        receipt = self.handoff(1, 8)
+        self.db.unlink()
+        path = self.root / 'handoff.json'
+        original = path.read_bytes()
+        plain = self.review(path, receipt['sha256'])['timeline']
+        self.assertNotIn('deadlines', plain[0])
+        timeline = self.review(path, receipt['sha256'], '--deadlines')['timeline']
+        self.assertEqual([row['revision'] for row in timeline], list(range(1, 9)))
+        self.assertEqual(timeline[0]['deadlines'], [])
+        # Sorted task aliases are build=1 and spec=5. A date can become
+        # certain without changing the aggregate finish.
+        risks = [{row['task']: row for row in rev['deadlines']} for rev in timeline]
+        self.assertEqual(risks[1][5]['assessment'], 'on_time')
+        self.assertEqual(risks[2][1]['basis'], 'forecast')
+        self.assertEqual(risks[2][1]['assessment'], 'late')
+        self.assertEqual(risks[3][1]['basis'], 'unavailable')
+        self.assertEqual(risks[3][5], {'task': 5, 'due': 3, 'status': 'awaiting_acceptance',
+                                      'basis': 'observation', 'assessment': 'uncertain',
+                                      'late_by_min': 0, 'late_by_max': 2})
+        self.assertEqual(risks[4][5]['assessment'], 'late')
+        self.assertEqual((risks[4][5]['late_by_min'], risks[4][5]['late_by_max']), (1, 1))
+        self.assertNotIn(5, risks[5])
+        self.assertEqual(risks[7][1]['assessment'], 'unknown')
+        self.assertEqual(risks[7][1]['status'], 'accepted')
+        self.review(path, '0' * 64, '--deadlines', ok=False)
+        self.assertEqual(path.read_bytes(), original)
+
     def test_completion_interval_proves_lateness_but_not_the_exact_amount(self):
         self.edit(1, 'deadline', 'spec', 2)
         self.observe(2, 3, [{'id': 'spec', 'spent': 2, 'remaining': 1}])
