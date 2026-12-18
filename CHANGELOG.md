@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Preview lost approvals, newly required work checks and schedule changes before changing prerequisites or retracting an output.
+
 - Preview corrections to recorded work at the original report wave and require the reviewed file digest when amending a plan.
 
 - Preview the scheduling and deadline effects of one effort estimate or a proposed cumulative work report against a saved planning revision. Recording an observation can require the exact input digest returned by its preview.

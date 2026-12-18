@@ -40,6 +40,15 @@ Role pools share the total worker limit. A zero-slot role makes its unfinished a
 
 ## Changes, exceptions and recovery
 
+Before changing prerequisites or retracting an accepted output, run
+`preview-depend build --on requirements --revision N` with your proposed prerequisites
+or `preview-retract build --revision N` at the saved revision you want to review.
+Omit all `--on` values to preview clearing prerequisites. Read `acceptance_removed`
+for every approval you would lose and `new_rechecks` for observations you would
+need to review again. Check the forecast under `impact` for downstream effects.
+Neither preview writes a revision. To proceed, use the same arguments with
+`depend` or `retract` and pass the reviewed revision as `--expect N`.
+
 Every edit requires `--actor NAME --reason TEXT --expect REVISION`. The expected revision guards against stale writes across processes. A rejected edit leaves the current revision intact. Read the latest decision before retrying. Actor and owner labels are supplied by operators. Keep the workspace in trusted local storage with appropriate filesystem access.
 
 | Operator decision | Behavior |
