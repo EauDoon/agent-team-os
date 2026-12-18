@@ -541,6 +541,31 @@ def apply_change(state, args):
     return sorted(removed)
 
 
+def restore_target(db, name, revision, state, target):
+    _, saved = load(db, name, target)
+    if target > revision:
+        raise RecordError('restore target must precede the reviewed revision')
+    if saved == state:
+        raise RecordError('operation leaves the scenario unchanged')
+    review = digest(encode([name, revision, target, digest(encode(state)), digest(encode(saved))]))
+    return saved, review
+
+
+def preview_restore(db, name, revision, state, target):
+    saved, review = restore_target(db, name, revision, state, target)
+    previous, restored = state.get('observations', {}), saved.get('observations', {})
+    old_holds = {key for key, row in state['exceptions'].items() if row['status'] == 'open'}
+    new_holds = {key for key, row in saved['exceptions'].items() if row['status'] == 'open'}
+    return {'scenario': name, 'revision': revision, 'from_revision': target, 'review_sha256': review,
+            'acceptance_removed': sorted(set(state['accepted']) - set(saved['accepted'])),
+            'acceptance_restored': sorted(set(saved['accepted']) - set(state['accepted'])),
+            'observations_changed': sorted(key for key in previous.keys() | restored.keys()
+                                           if previous.get(key) != restored.get(key)),
+            'reopened_exceptions': sorted(new_holds - old_holds),
+            'holds_removed': sorted(old_holds - new_holds),
+            'impact': compare_forecasts(forecast(state), forecast(saved))}
+
+
 def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
@@ -685,6 +710,8 @@ def run(args):
                     'before_finish': before['scheduled_finish'], 'after_finish': after['scheduled_finish'],
                     'before_complete': before['complete_forecast'], 'after_complete': after['complete_forecast'],
                     'impact': compare_forecasts(before, after)}
+        if args.command == 'preview-restore':
+            return preview_restore(db, name, revision, state, args.from_revision)
         if args.command == 'handoff-map':
             return {'scenario': name, 'revision': revision, **review_handoff.alias_map(state)}
         if args.command == 'review-rechecks':
@@ -716,7 +743,10 @@ def run(args):
         original_accepted = set(state['accepted'])
         before = encode(state)
         if args.command == 'restore':
-            _, state = load(db, name, args.from_revision)
+            state, review = restore_target(db, name, revision, state, args.from_revision)
+            if args.review_sha256 is not None and args.review_sha256 != review:
+                raise RecordError('restore review does not match this scenario, revision and target')
+            detail.pop('review_sha256')
         elif args.command in ('observe', 'amend'):
             record, source_digest = load_json_snapshot(args.record)
             if args.expect_source_sha256 is not None and source_digest != args.expect_source_sha256:
@@ -780,6 +810,7 @@ def parser():
         'retract': 'invalidate an accepted output and its downstream acceptances',
         'depend': 'replace one assignment’s direct prerequisites and recheck affected acceptances',
         'open': 'open an owned exception and hold affected work', 'resolve': 'record an exception resolution',
+        'preview-restore': 'review approvals, observations, holds and forecast changes before restoring',
         'restore': 'restore an earlier revision as a new auditable decision',
     }
     sub = {key: commands.add_parser(key, help=value, description=value) for key, value in names.items()}
@@ -833,7 +864,10 @@ def parser():
     sub['fork'].add_argument('target')
     sub['compare'].add_argument('other')
     sub['compare'].add_argument('--other-revision', type=int)
-    sub['restore'].add_argument('from_revision', type=int)
+    for key in ('restore', 'preview-restore'):
+        sub[key].add_argument('from_revision', type=int)
+    sub['preview-restore'].add_argument('--revision', type=int, help='review from this saved revision')
+    sub['restore'].add_argument('--review-sha256', help='require this exact preview-restore decision')
     for key in ('staff', 'outage', 'remove-outage'):
         sub[key].add_argument('role')
     for key in ('effort', 'deadline', 'accept', 'retract', 'depend', 'open', 'clear-deadline',
