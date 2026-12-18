@@ -907,6 +907,33 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(result.returncode, 0 if ok else 1, (result.stdout, result.stderr))
         return json.loads(result.stdout)
 
+    def test_detached_task_trace_finds_overlapping_holds_hidden_by_an_endpoint_comparison(self):
+        self.edit(1, 'open', 'memo', 'unrelated', '--owner', 'writer')
+        self.edit(2, 'open', 'spec', 'first', '--owner', 'author')
+        self.edit(3, 'open', 'build', 'second', '--owner', 'author')
+        self.edit(4, 'resolve', 'first')
+        self.edit(5, 'resolve', 'second')
+        receipt = self.handoff(2, 6)
+        self.db.unlink()
+        path = self.root / 'handoff.json'
+        raw = path.read_bytes()
+        args = (path, receipt['sha256'])
+        self.assertEqual(self.review(*args, '--compare', 2, 6)['tasks'], [])
+        # Review (4) depends on spec (5) through both build (1) and design (2).
+        trace = self.review(*args, '--task', 4)['timeline']
+        self.assertEqual([row['revision'] for row in trace], list(range(2, 7)))
+        self.assertEqual([row['hold_sources'] for row in trace], [[], [5], [1, 5], [1], []])
+        self.assertEqual([row['forecast']['status'] for row in trace],
+                         ['scheduled', 'held', 'held', 'held', 'scheduled'])
+        self.assertTrue(all(row['inputs']['due'] is None for row in trace))
+        direct = self.review(*args, '--task', 1)['timeline'][2]
+        self.assertEqual(direct['hold_sources'], [1, 5])
+        self.assertEqual(direct['inputs']['open_exceptions'], 1)
+        for alias in (0, 6):
+            self.review(*args, '--task', alias, ok=False)
+        self.review(path, '0' * 64, '--task', 4, ok=False)
+        self.assertEqual(path.read_bytes(), raw)
+
     def test_detached_deadline_timeline_separates_forecasts_from_observations(self):
         self.edit(1, 'deadline', 'spec', 3)
         self.edit(2, 'deadline', 'build', 1)
