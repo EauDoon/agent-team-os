@@ -71,6 +71,42 @@ class OutcomeTests(unittest.TestCase):
         self.view(11, anchor=12, ok=False)
         self.view(2**64, ok=False)
 
+    def test_compare_corrected_verdicts_with_unchanged_totals_and_restores(self):
+        def compare(start, end, ok=True):
+            snapshot = self.db.read_bytes()
+            result = self.call('commitment-outcomes', '--commitment-revision', 7,
+                               '--revision', end, '--since-revision', start, ok=ok)
+            self.assertEqual(self.db.read_bytes(), snapshot)
+            return result
+
+        def record(revision, approval, build):
+            self.report(revision, 8, dict(id='approval', spent=1, remaining=0, completed_wave=approval),
+                        dict(id='build', spent=1, remaining=0, completed_wave=build), amend=revision != 7)
+
+        record(7, 1, 7)
+        before = self.view(8)
+        self.edit(8, 'clear-deadline', 'approval')
+        dates = compare(8, 9)['comparison']
+        self.assertEqual(dates['current_due_changed'], ['approval'])
+        self.assertEqual(dates['newly_missed'], [])
+        record(9, 3, 5)
+        result = compare(8, 10)
+        changes = result.pop('comparison')
+        self.assertEqual(result, self.view(10))
+        self.assertEqual(changes['from_counts'], result['counts'])
+        self.assertEqual(changes['newly_met'], ['build'])
+        self.assertEqual(changes['newly_missed'], ['approval'])
+        self.assertEqual(changes['previous'], {key: before['assignments'][key] for key in ('approval', 'build')})
+        record(10, 4, 5)
+        delay = compare(10, 11)['comparison']
+        self.assertEqual(delay['newly_missed'], [])
+        self.assertEqual(delay['delay_bounds_changed'], ['approval'])
+        self.edit(11, 'restore', 6)
+        self.assertEqual(compare(11, 12)['comparison']['now_indeterminate'], ['approval', 'build'])
+        self.assertFalse(compare(10, 10)['comparison']['previous'])
+        compare(11, 10, ok=False)
+        compare(6, 10, ok=False)
+
     def test_task_specific_elapsed_evidence_and_cohort(self):
         self.report(7, 8)
         self.edit(8, 'accept', 'approval')
