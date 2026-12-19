@@ -27,6 +27,24 @@ Retain the `sha256` from the export receipt independently of the evidence file. 
 
 Export reads a consistent SQLite snapshot, verifies each selected snapshot checksum, and recomputes the forecasts from the portable inputs. It creates the complete output exclusively on the same filesystem. A missing or damaged revision in the range prevents publication. Selecting an earlier verified range can recover evidence when a later head is damaged. Export opens supported planning databases read-only. The released 2.9 planner reads formats 1 through 4. The current source also reads format 5. A [collective signoff recall](signoff-recall.md) uses numeric cohort aliases in a v3 handoff. The exporter verifies the stored recall receipt and applied change before writing the file.
 
+## Export a longer review
+
+For a longer history, add `--archive` and choose a fresh ZIP path.
+
+```sh
+python3 scripts/planner.py team.sqlite handoff --archive --from-revision 1 --revision 35 --output review.zip
+```
+
+The planner reads up to 256 consecutive revisions in one transaction and
+creates ordinary JSON handoffs of at most 16 frames and 1 MiB each. It also
+checks transitions at part boundaries. A missing or invalid revision prevents
+publication of the entire ZIP. An existing destination is never replaced.
+
+Keep the returned receipt separately. Check the ZIP against its top-level
+`sha256`. Extract the files and follow the ordered `parts` list, using each
+member's own `sha256` with the reviewer below. The reviewer takes one JSON
+file at a time. Comparisons within it require both revisions in that file.
+
 ## Verify and replay
 
 Use an independent copy of the same reviewed package. Replace `EXPECTED_SHA256` with the exact 64-character value retained from the export receipt.

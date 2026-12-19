@@ -9,6 +9,7 @@ import re
 import sqlite3
 import sys
 import tempfile
+import zipfile
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -173,10 +174,7 @@ def load(db, name, revision=None):
     return row['revision'], json.loads(row['snapshot'])
 
 
-def handoff(db, args):
-    first, last = args.from_revision, args.revision
-    if not 1 <= first <= last < 2**63 or last - first >= review_handoff.MAX_FRAMES:
-        raise RecordError('select 1 to 16 contiguous positive revisions')
+def handoff_part(db, args, first, last):
     rows = db.execute('SELECT revision, operation, detail, snapshot, digest FROM revisions '
                       'WHERE scenario=? AND revision BETWEEN ? AND ? ORDER BY revision',
                       (args.scenario, first, last))
@@ -201,12 +199,52 @@ def handoff(db, args):
         raise RecordError('selected scenario or revision range is incomplete')
     document = {'format': format_name, 'frames': frames}
     content = encode(document) + '\n'
-    if len(content) > MAX_BYTES:
-        raise RecordError('handoff exceeds 1 MiB; select a shorter revision range')
-    # Recompute each forecast from the public fields before creating any file.
+    # Check each part before publication. The archive can split a large part further.
     review_handoff.verify_document(document)
-    write_new_text(args.output, content)
-    return {'from_revision': first, 'revision': last, 'frames': len(frames), 'sha256': digest(content)}
+    return content, {'from_revision': first, 'revision': last, 'frames': len(frames), 'sha256': digest(content)}
+
+
+def handoff(db, args):
+    first, last = args.from_revision, args.revision
+    limit = 256 if args.archive else review_handoff.MAX_FRAMES
+    if not 1 <= first <= last < 2**63 or last - first >= limit:
+        raise RecordError(f'select 1 to {limit} contiguous positive revisions')
+    if not args.archive:
+        content, receipt = handoff_part(db, args, first, last)
+        if len(content) > MAX_BYTES:
+            raise RecordError('handoff exceeds 1 MiB; select a shorter revision range')
+        write_new_text(args.output, content)
+        return receipt
+
+    parts = []
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
+        stage = Path(tmp) / 'handoffs.zip'
+        with zipfile.ZipFile(stage, 'x') as archive:
+            start = first
+            while start <= last:
+                end = min(last, start + review_handoff.MAX_FRAMES - 1)
+                while True:
+                    content, receipt = handoff_part(db, args, start, end)
+                    if len(content) <= MAX_BYTES:
+                        break
+                    if start == end:
+                        raise RecordError('one revision exceeds the handoff size limit')
+                    end = (start + end) // 2
+                if parts:
+                    # Check transitions across file boundaries as well as within each file.
+                    handoff_part(db, args, start - 1, start)
+                filename = f'handoff-{start}-{end}.json'
+                archive.writestr(zipfile.ZipInfo(filename), content.encode('ascii'))
+                parts.append({'file': filename, **receipt})
+                start = end + 1
+        with stage.open('rb') as stream:
+            checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
+        try:
+            os.link(stage, args.output)
+        except FileExistsError:
+            raise RecordError('archive target already exists') from None
+    return {'from_revision': first, 'revision': last, 'frames': last - first + 1,
+            'parts': parts, 'sha256': checksum}
 
 
 def review_acceptance(state, name, revision, selected):
@@ -350,8 +388,8 @@ def checked_recall(db, name, revision, receipt, after):
     return review['cohort']
 
 
-def review_date(db, args, revision, destination):
-    """Assess one date against the destination while retaining immutable fork provenance."""
+def fork_snapshots(db, args, revision):
+    """Bind the selected proposal to its unchanged fork point."""
     source_revision, proposal = load(db, args.source, args.source_revision)
     origin = db.execute('SELECT operation, detail FROM revisions WHERE scenario=? AND revision=1',
                         (args.source,)).fetchone()
@@ -366,6 +404,44 @@ def review_date(db, args, revision, destination):
     _, fork_start = load(db, args.source, 1)
     if encode(base) != encode(fork_start) or revision < base_revision:
         raise RecordError('fork origin does not match the selected destination history')
+    return base_revision, base, source_revision, proposal
+
+
+def fork_inputs(state):
+    """Compare independent planning inputs without treating a moved forecast as another edit."""
+    values = {('workers', None): state['workers'], ('through_wave', None): state.get('through_wave', 0)}
+    for key, item in assignments_by_id(state).items():
+        values['effort', key] = state['efforts'].get(key, 1)
+        values['role', key] = item['brief']['role']
+        values['depends_on', key] = sorted(item['depends_on'])
+        values['accepted', key] = key in state['accepted']
+    for field, group in (('role_cap', 'role_caps'), ('outages', 'outages'), ('deadline', 'deadlines'),
+                         ('observation', 'observations'), ('accepted_wave', 'accepted_wave'),
+                         ('exception', 'exceptions')):
+        for key, value in state.get(group, {}).items():
+            values[field, key] = value
+    return values
+
+
+def review_fork(db, args, revision, destination):
+    base_revision, base, source_revision, proposal = fork_snapshots(db, args, revision)
+    original, current, proposed = map(fork_inputs, (base, destination, proposal))
+    changes = {kind: [] for kind in ('destination_only', 'source_only', 'matching', 'conflicts')}
+    for key in sorted(original.keys() | current.keys() | proposed.keys()):
+        old, left, right = original.get(key), current.get(key), proposed.get(key)
+        if old == left == right:
+            continue
+        kind = ('matching' if left == right else 'source_only' if left == old else
+                'destination_only' if right == old else 'conflicts')
+        changes[kind].append({'field': key[0], 'key': key[1], 'base': old,
+                              'destination': left, 'source': right})
+    return {'scenario': args.scenario, 'revision': revision, 'base_revision': base_revision,
+            'source': args.source, 'source_revision': source_revision, 'changes': changes}
+
+
+def review_date(db, args, revision, destination):
+    """Assess one date against the destination while retaining immutable fork provenance."""
+    base_revision, base, source_revision, proposal = fork_snapshots(db, args, revision)
     key = args.assignment
     if key not in {item['id'] for item in base['plan']['assignments']}:
         raise RecordError('unknown assignment')
@@ -795,6 +871,8 @@ def run(args):
                 earlier = grade(*load(db, name, args.since_revision))
                 result['comparison'] = compare_outcomes(earlier, result)
             return result
+        if args.command == 'review-fork':
+            return review_fork(db, args, revision, state)
         if args.command in ('review-date', 'adopt-date'):
             if args.command == 'adopt-date' and args.expect != revision:
                 raise RecordError('stale revision; review the current destination and retry')
@@ -990,6 +1068,7 @@ def parser():
         'effort-case': 'open, review and resolve a collective effort discrepancy',
         'effort-reconciliation': 'check recorded work against one pinned staffing calendar',
         'commitment-outcomes': 'compare pinned outstanding commitments with subsequent recorded work',
+        'review-fork': 'separate conflicting, matching and one-sided edits since a direct fork',
         'review-date': 'check a pinned fork date against the destination scenario',
         'adopt-date': 'record one checked date from a direct fork on the guarded destination',
         'deadline-extension': 'find the least justified postponement of one deadline while protecting its peers',
@@ -1053,9 +1132,11 @@ def parser():
     sub['commitment-outcomes'].add_argument('--commitment-revision', type=int, required=True)
     sub['commitment-outcomes'].add_argument('--revision', type=int, required=True,
                                              help='pinned evidence revision in this scenario')
-    for key in ('review-date', 'adopt-date'):
-        sub[key].add_argument('source', help='direct fork containing the proposed date')
-        sub[key].add_argument('assignment')
+    sub['review-fork'].add_argument('--revision', type=int, required=True, help='pinned destination revision')
+    for key in ('review-date', 'adopt-date', 'review-fork'):
+        sub[key].add_argument('source', help='direct fork containing the proposal')
+        if key != 'review-fork':
+            sub[key].add_argument('assignment')
         sub[key].add_argument('--source-revision', type=int, required=True)
     sub['deadline-extension'].add_argument('assignment')
     sub['deadline-extension'].add_argument('--latest', type=int, required=True, help='inclusive latest acceptable due wave')
@@ -1066,6 +1147,8 @@ def parser():
     sub['handoff-map'].add_argument('--revision', type=int, required=True)
     sub['handoff'].add_argument('--from-revision', type=int, required=True)
     sub['handoff'].add_argument('--revision', type=int, required=True, help='inclusive final revision')
+    sub['handoff'].add_argument('--archive', action='store_true',
+                                help='package up to 256 revisions as independently replayable handoffs in a ZIP')
     sub['handoff'].add_argument('--output', type=Path, required=True, help='new local evidence file')
     sub['init'].add_argument('plan', type=Path)
     sub['backup'].add_argument('--output', type=Path, required=True, help='new local database file')

@@ -13,6 +13,9 @@ identifies the package built from that revision.
 
 ### Added
 
+- Review competing and matching edits against the original scenario with `review-fork`.
+- Save up to 256 consecutive revisions as independently replayable handoffs with `handoff --archive`.
+
 - Find the smallest workforce that can meet all outstanding deadlines with `deadline-staffing`.
 - Review every hold blocking named tasks, its owner and the forecast after resolution with `preview-resolve --for-task`.
 
