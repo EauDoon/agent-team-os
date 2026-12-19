@@ -985,6 +985,43 @@ class PlannerCLI(unittest.TestCase):
             self.review(path, receipt['sha256'], '--role', alias, ok=False)
         self.assertEqual(path.read_bytes(), raw)
 
+    def test_detached_resolution_preview_matches_actual_calendar_and_keeps_other_blocks(self):
+        self.edit(1, 'workers', 2)
+        self.edit(2, 'deadline', 'review', 2)
+        self.edit(3, 'open', 'spec', 'input', '--owner', 'author')
+        self.edit(4, 'open', 'spec', 'scope', '--owner', 'author')
+        self.edit(5, 'open', 'build', 'unit', '--owner', 'builder')
+        self.edit(6, 'staff', 'Maker', 0)
+        self.edit(7, 'staff', 'Maker', 2)
+        receipt = self.handoff(3, 8)
+        path = self.root / 'handoff.json'
+        raw = path.read_bytes()
+        for revision, key in enumerate(('input', 'scope', 'unit'), 8):
+            self.edit(revision, 'resolve', key)
+        actual = self.call('show')['forecast']
+        self.db.unlink()
+        args = (path, receipt['sha256'], '--preview-resolve')
+        preview = self.review(*args, 5, 1)
+        self.assertEqual(preview['preview_resolve'], [1, 5])
+        rows = preview['timeline']
+        self.assertEqual([row['removed_exceptions'] for row in rows], [0, 1, 2, 3, 3, 3])
+        self.assertEqual(rows[0]['changes'], [])
+        self.assertEqual(rows[-1]['after_finish'], actual['scheduled_finish'])
+        self.assertTrue(rows[-1]['after_complete'])
+        self.assertEqual(rows[-1]['newly_scheduled'], [1, 2, 4, 5])
+        self.assertEqual(rows[-1]['newly_late'], [4])
+        self.assertEqual(actual['late'], ['review'])
+        self.assertFalse(rows[-2]['after_complete'])
+        self.assertEqual(rows[-2]['newly_scheduled'], [5])
+        self.assertEqual(rows[-2]['still_held'], [])
+        partial = self.review(*args, 5)['timeline'][-1]
+        self.assertEqual(partial['still_held'], [1, 4])
+        self.assertEqual(partial['newly_scheduled'], [2, 5])
+        for invalid in [(5, 5), (5, 3), (0,), (6,)]:
+            self.review(*args, *invalid, ok=False)
+        self.review(path, '0' * 64, '--preview-resolve', 5, ok=False)
+        self.assertEqual(path.read_bytes(), raw)
+
     def test_detached_task_trace_finds_overlapping_holds_hidden_by_an_endpoint_comparison(self):
         self.edit(1, 'open', 'memo', 'unrelated', '--owner', 'writer')
         self.edit(2, 'open', 'spec', 'first', '--owner', 'author')
