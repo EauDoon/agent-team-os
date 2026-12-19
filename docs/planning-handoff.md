@@ -112,6 +112,20 @@ The `changes` list includes effects on other tasks competing for workers.
 An empty `still_held` list can coincide with an incomplete forecast if a
 role has no staff. Check `after_complete` before relying on `after_finish`.
 
+## Find every scheduling blocker
+
+Use `python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256 --blockers`
+to see which tasks prevent work from reaching the schedule. Each revision
+lists the direct sources and the tasks affected by each, including the
+source itself. Use `blocked_tasks` for a count without duplicates.
+
+A source can have an open exception (`held`), a stale observation
+(`needs_recheck`), completion waiting for approval (`awaiting_acceptance`)
+or a role with zero capacity (`unstaffed`). Several causes can overlap.
+For example, a task on hold may also have no staff. Clearing the hold
+alone would leave its dependents waiting. A temporary outage can delay a
+scheduled task without blocking it.
+
 ## Follow one task
 
 To find a temporary hold even when the first and last forecasts agree, run
