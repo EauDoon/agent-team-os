@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
@@ -1117,6 +1118,63 @@ class PlannerCLI(unittest.TestCase):
                                 cwd=self.root, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0 if ok else 1, (result.stdout, result.stderr))
         return json.loads(result.stdout)
+
+    def test_review_fork_tracks_edits_against_the_saved_origin(self):
+        self.edit(1, 'deadline', 'review', 6)
+        self.call('fork', 'trial', '--revision', 2, *self.actor)
+        self.edit(2, 'clear-deadline', 'review')
+        self.edit(3, 'effort', 'build', 2)
+        self.edit(4, 'staff', 'Maker', 0)
+        self.edit(1, 'deadline', 'review', 5, scenario='trial')
+        self.edit(2, 'effort', 'build', 2, scenario='trial')
+        self.edit(3, 'depend', 'design', scenario='trial')
+        original = self.db.read_bytes()
+        args = ('review-fork', 'trial', '--source-revision', 4)
+        report = self.call(*args, '--revision', 5)
+        self.assertEqual(report['base_revision'], 2)
+        groups = report['changes']
+        self.assertEqual(groups['conflicts'], [{'field': 'deadline', 'key': 'review',
+                                                  'base': 6, 'destination': None, 'source': 5}])
+        self.assertEqual([item['field'] for item in groups['matching']], ['effort'])
+        self.assertEqual([item['field'] for item in groups['destination_only']], ['role_cap'])
+        self.assertEqual([item['field'] for item in groups['source_only']], ['depends_on'])
+        self.call(*args, '--revision', 1, ok=False)
+        self.call('review-fork', 'baseline', '--source-revision', 3, '--revision', 4,
+                  scenario='trial', ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE revisions SET detail=? WHERE scenario='trial' AND revision=1",
+                       (json.dumps({'from_scenario': 'baseline', 'from_revision': 3}),))
+        self.call(*args, '--revision', 5, ok=False)
+
+    def test_archive_is_complete_replayable_and_exclusive(self):
+        for rev in range(1, 18):
+            self.edit(rev, 'deadline', 'build', rev)
+        output = self.root / 'review.zip'
+        args = ('handoff', '--archive', '--from-revision', 1, '--revision', 18, '--output')
+        original = self.db.read_bytes()
+        result = self.call(*args, output)
+        raw = output.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), result['sha256'])
+        self.assertEqual([part['frames'] for part in result['parts']], [16, 2])
+        revisions = []
+        with zipfile.ZipFile(output) as bundle:
+            self.assertEqual(bundle.namelist(), [item['file'] for item in result['parts']])
+            for item in result['parts']:
+                path = self.root / item['file']
+                self.handoff(item['from_revision'], item['revision'], path.name)
+                self.assertEqual(path.read_bytes(), bundle.read(path.name))
+                evidence = self.review(path, item['sha256'])
+                revisions.extend(row['revision'] for row in evidence['timeline'])
+        self.assertEqual(revisions, list(range(1, 19)))
+        self.call(*args, output, ok=False)
+        self.assertEqual(output.read_bytes(), raw)
+        self.assertEqual(self.db.read_bytes(), original)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("DELETE FROM revisions WHERE revision=17")
+        target = self.root / 'partial.zip'
+        self.call(*args, target, ok=False)
+        self.assertFalse(target.exists())
 
     def test_detached_role_load_counts_concurrent_work_and_omits_outage_gaps(self):
         self.edit(1, 'workers', 3)
