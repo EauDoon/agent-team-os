@@ -71,6 +71,28 @@ These tasks have remaining or unestimated work without a schedule.
 A transferred task belongs to its new role from that revision onward.
 The forecast excludes past work, even if the task changes roles.
 
+## Find the fewest workers for a target finish
+
+To check which revisions can finish by wave 8, run
+
+```sh
+python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256 --finish-by 8
+```
+
+Each revision keeps its own role limits, outages, dependencies and observations.
+A `met` row gives the smallest total worker count that meets the target with
+the planner's scheduling order. Check `late_tasks` for scheduled tasks that
+still miss individual deadlines. The forecast cannot establish the best
+possible task ordering or whether the source plan allows that many workers.
+
+- `missed` means no worker count meets the target under this schedule.
+- `blocked` means the forecast is incomplete. Use `--blockers` to find the causes.
+- `elapsed` means the target wave has passed or ended with work remaining.
+- `no_work` means nothing remains to schedule.
+
+Only `met` gives a worker count. Use it with `--preview-staffing` to inspect
+changes in task timing before proposing a staffing decision.
+
 ## Preview staffing changes
 
 Estimate whether two workers and a limit of one worker in role 3 can

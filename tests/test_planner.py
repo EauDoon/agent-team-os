@@ -1328,3 +1328,49 @@ class PlannerCLI(unittest.TestCase):
                                   capture_output=True, text=True, timeout=30)
         self.assertEqual((conflict.returncode, conflict.stdout), (2, ''))
         self.assertEqual(path.read_bytes(), raw)
+
+    def test_detached_finish_target_search_matches_forks_and_distinguishes_holds(self):
+        self.edit(1, 'deadline', 'review', 2)
+        self.edit(2, 'staff', 'Maker', 1)
+        self.edit(3, 'open', 'spec', 'later', '--owner', 'reader')
+        self.edit(4, 'resolve', 'later')
+        self.edit(5, 'staff', 'Maker', 2)
+        self.edit(6, 'outage', 'Maker', 2, 3)
+        receipt = self.handoff(2, 7)
+        path = self.root / 'handoff.json'
+        raw = path.read_bytes()
+        finishes = []
+        for count in range(1, 6):
+            name = 'trial' + str(count)
+            self.call('fork', name, '--revision', 2, *self.actor)
+            if count != 1:
+                self.edit(1, 'workers', count, scenario=name)
+            finishes.append(self.call('show', scenario=name)['forecast']['scheduled_finish'])
+        self.assertEqual(finishes, [5, 3, 3, 3, 3])
+        self.db.unlink()
+        args = (path, receipt['sha256'], '--finish-by')
+        result = self.review(*args, 3)
+        self.assertEqual(result['finish_by'], 3)
+        rows = result['timeline']
+        self.assertEqual([r['status'] for r in rows], ['met', 'missed', 'blocked', 'missed', 'met', 'missed'])
+        self.assertEqual([r['minimum_workers'] for r in rows], [2, None, None, None, 2, None])
+        self.assertEqual(rows[0]['finish'], finishes[1])
+        self.assertEqual(rows[0]['late_tasks'], [4])
+        self.assertEqual(self.review(*args, 5)['timeline'][0]['minimum_workers'], 1)
+        self.assertEqual(self.review(*args, 1)['timeline'][0]['status'], 'missed')
+        for target in (0, 2**53):
+            self.review(*args, target, ok=False)
+        self.assertEqual(path.read_bytes(), raw)
+
+    def test_detached_finish_target_respects_the_observation_cutoff(self):
+        self.observe(1, 3, [{'id': 'spec', 'spent': 2, 'remaining': 1}])
+        self.observe(2, 4, [{'id': 'spec', 'spent': 3, 'remaining': 0}])
+        for revision, name in enumerate(('spec', 'memo', 'build', 'design', 'review'), 3):
+            self.edit(revision, 'accept', name)
+        receipt = self.handoff(2, 8)
+        args = (self.root / 'handoff.json', receipt['sha256'], '--finish-by')
+        self.assertEqual(self.review(*args, 3)['timeline'][0]['status'], 'elapsed')
+        rows = self.review(*args, 6)['timeline']
+        self.assertEqual(rows[0]['minimum_workers'], 2)
+        self.assertEqual(rows[-1]['status'], 'no_work')
+        self.assertIsNone(rows[-1]['minimum_workers'])
