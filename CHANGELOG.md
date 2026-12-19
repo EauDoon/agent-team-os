@@ -13,6 +13,9 @@ identifies the package built from that revision.
 
 ### Added
 
+- Find the smallest workforce that can meet all outstanding deadlines with `deadline-staffing`.
+- Review every hold blocking named tasks, its owner and the forecast after resolution with `preview-resolve --for-task`.
+
 - Review effort changes together and record the exact set atomically with `preview-estimates` and `apply-estimates`.
 - Screen saved scenarios for a finish target and preserved commitments with `shortlist`.
 

@@ -27,6 +27,22 @@ The ordinary forecast schedules build in waves 1–2, requirements in wave 3 and
 
 The review needs the requirements in an earlier wave. With a wave-2 deadline and one worker, these two tasks must occupy waves 1 and 2 in that order. The two build waves therefore fit exactly in waves 3 and 4. The check reports `feasible` with method `enumerated_witness` and leaves the saved scenario unchanged.
 
+## Find the fewest workers for all outstanding deadlines
+
+Run `python3 scripts/planner.py choice.sqlite deadline-staffing --revision 7`.
+The example above needs just one worker even though the ordinary forecast
+misses a deadline. Inspect the final trial's witness before relying on
+the result. The command does not change staffing or schedule any work.
+
+The study tests total worker counts starting at one. The limit is the smaller
+of the routing budget's parallel cap (64 without a budget) and the task count.
+Role caps, outages and dates stay fixed. Each trial uses the same feasibility
+checks and limits as `deadline-check`. A `minimum_found` result includes
+`minimum_workers` and the proof for every smaller count. An unresolved
+count stops the study with `unknown`, even if more workers might suffice.
+With no outstanding dates there is no minimum to report. Historical deadlines
+remain separate. Undated tasks outside the required prerequisites may wait.
+
 ## Test one staffing intervention
 
 Use `--role-slot ROLE` to relax that role's effective concurrent-worker cap by one, up to the available total workers. The total worker count, all other role caps, outages, deadlines, estimates, dependencies and observation cutoff stay fixed. This models a qualified slot becoming available within an existing roster. The operator must establish whether such coverage exists in practice.

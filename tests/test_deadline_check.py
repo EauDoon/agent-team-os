@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 
-from scripts.deadline_check import deadline_check
+from scripts.deadline_check import deadline_check, deadline_staffing
 from scripts.deadline_extension import deadline_extension
 from scripts.planning_model import initial_state
 
@@ -106,6 +106,36 @@ class DeadlineTests(unittest.TestCase):
         self.call('deadline-check', '--role-slot', 'unknown', ok=False)
         self.assertEqual(self.db.read_bytes(), original)
 
+    def test_deadline_staffing_matches_placements_and_respects_budget_and_holds(self):
+        tasks = [('a', 'Maker', []), ('b', 'Maker', []), ('c', 'Reviewer', ['a', 'b'])]
+        self.start(tasks)
+        self.assertEqual(self.call('deadline-staffing')['status'], 'no_outstanding_deadlines')
+        self.edit('deadline', 'c', 2)
+        self.edit('open', 'a', 'wait', '--owner', 'planner')
+        original = self.db.read_bytes()
+        held = self.call('deadline-staffing')
+        self.assertEqual((held['status'], held['minimum_workers']), ('unknown', None))
+        self.assertEqual(held['trials'][0]['gates'], {'a': 'open_exception'})
+        saved = self.call('deadline-staffing', '--revision', 2)
+        self.assertEqual((saved['status'], saved['minimum_workers']), ('minimum_found', 2))
+        self.assertEqual(saved['trials'][1]['witness']['due_finishes'], {'c': 2})
+        self.assertEqual(self.db.read_bytes(), original)
+        for cap in (1, 2, 3):
+            for due in (1, 2, 3, 4):
+                state = initial_state(routing_plan(tasks), '')
+                state['deadlines'] = {'c': due}
+                state['role_caps']['Maker'] = cap
+                state['efforts']['b'] = 2
+                expected = next((w for w in range(1, 4) if placement_oracle(
+                    tasks, {'a': 1, 'b': 2, 'c': 1}, {'c': due}, w, {'Maker': cap}, {})), None)
+                self.assertEqual(deadline_staffing(state)['minimum_workers'], expected)
+        budget = json.loads((ROOT / 'templates/routing-plan.json').read_text(encoding='utf-8'))['budget']
+        budget['max_parallel'] = 1.0
+        state = initial_state({**routing_plan(tasks), 'budget': budget}, '')
+        state['deadlines'] = {'c': 2}
+        capped = deadline_staffing(state)
+        self.assertEqual((capped['status'], capped['worker_limit'], capped['minimum_workers']), ('infeasible', 1, None))
+
     def test_role_bottleneck_recovery_then_blackout_disconfirms_same_intervention(self):
         tasks = [('L', 'Maker', []), ('R', 'Maker', []), ('review', 'Review', ['L', 'R'])]
         self.start(tasks)
@@ -195,6 +225,8 @@ class DeadlineTests(unittest.TestCase):
         state['efforts']['B'] = 2
         state['deadlines'] = {'B': 40, 'C': 2}
         self.assertEqual(deadline_check(state)['baseline']['reason'], 'search_scope_limit')
+        study = deadline_staffing(state)
+        self.assertEqual((study['status'], study['minimum_workers'], len(study['trials'])), ('unknown', None, 1))
         # This larger model has a simple feasible serial schedule P1, C2, then seven
         # independent two-wave tasks in waves 3–16. The search budget cannot refute it.
         tasks = [('P', 'Role', []), ('C', 'Role', ['P'])] + [(f'B{i}', 'Role', []) for i in range(7)]

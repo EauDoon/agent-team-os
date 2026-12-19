@@ -211,6 +211,29 @@ def settled_target(state, key):
                                             and not observation['needs_recheck'])
 
 
+def deadline_staffing(state):
+    """Find the smallest allowed workforce with a verified joint schedule."""
+    ceiling = int(state['plan'].get('budget', {}).get('max_parallel', 64))
+    # No task can use two workers at once. Counts above the task count
+    # cannot make additional schedules possible, even during role outages.
+    limit = min(ceiling, len(state['plan']['assignments']))
+    trials = []
+    result = {'recorded_workers': int(state['workers']), 'worker_limit': limit,
+              'minimum_workers': None, 'trials': trials}
+    for workers in range(1, limit + 1):
+        check = deadline_check({**state, 'workers': workers})
+        outcome = check['baseline']
+        trials.append({'workers': workers, **outcome})
+        if workers == 1:
+            result.update({key: value for key, value in check.items() if key not in ('baseline', 'workers')})
+        if outcome['status'] == 'feasible':
+            return {**result, 'status': 'minimum_found', 'minimum_workers': workers}
+        if outcome['status'] != 'infeasible':
+            # A higher count could work, but would not be a proven minimum.
+            return {**result, 'status': outcome['status']}
+    return {**result, 'status': 'infeasible'}
+
+
 def deadline_check(state, role_slot=None):
     # Original wire plans allow integral JSON numbers such as 2.0 for staffing.
     state = {**state, 'workers': int(state['workers'])}
