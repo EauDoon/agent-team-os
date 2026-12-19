@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Preview how clearing holds affects staffing and deadlines directly from a planning handoff with `review_handoff.py --preview-resolve`.
+
 - Apply reviewed worker, role and outage changes together with `apply-staffing`. A failed write leaves the previous plan intact.
 
 - Review one role's peak staffing, scheduled effort and unscheduled tasks across a planning handoff with `review_handoff.py --role N`.

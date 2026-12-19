@@ -71,6 +71,26 @@ These tasks have remaining or unestimated work without a schedule.
 A transferred task belongs to its new role from that revision onward.
 The forecast excludes past work, even if the task changes roles.
 
+## Preview clearing holds
+
+A recipient can estimate which work would resume if the operator resolved every
+open exception on selected tasks. Use the task numbers in `hold_sources`.
+
+```sh
+python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256 --preview-resolve 5 1
+```
+
+Each task number must be distinct and have an open exception somewhere in
+the range. Each revision starts from its own verified inputs. The preview
+clears all exceptions on the selected tasks in memory for that revision.
+The file omits exception IDs, so a recipient cannot select one exception
+among several on a task. Only the operator can record actual resolutions.
+
+Check `removed_exceptions`, `newly_scheduled`, `still_held` and `newly_late`.
+The `changes` list includes effects on other tasks competing for workers.
+An empty `still_held` list can coincide with an incomplete forecast if a
+role has no staff. Check `after_complete` before relying on `after_finish`.
+
 ## Follow one task
 
 To find a temporary hold even when the first and last forecasts agree, run

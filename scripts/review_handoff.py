@@ -348,6 +348,37 @@ def task_row(frame, alias):
             'hold_sources': sorted(key for key in seen if tasks[key - 1]['open_exceptions'])}
 
 
+def preview_resolution(frames, aliases):
+    """Test clearing all exceptions at selected task numbers on independent verified frames."""
+    selected = sorted(set(aliases))
+    sources = {i for frame in frames.values() for i, task in enumerate(frame['inputs']['tasks'], 1)
+               if task['open_exceptions']}
+    demand(len(selected) == len(aliases) and set(selected) <= sources)
+    timeline = []
+    for frame in frames.values():
+        inputs = deepcopy(frame['inputs'])
+        removed = 0
+        for alias in selected:
+            task = inputs['tasks'][alias - 1]
+            removed += task['open_exceptions']
+            task['open_exceptions'] = 0
+        before = frame['forecast']
+        # The original roster has already passed format-specific checks. Transfers can leave vacant roles.
+        after = replay(inputs, transferred_roles=True) if removed else before
+        proposed = {**frame, 'inputs': inputs, 'forecast': after}
+        pairs = list(enumerate(zip(before['tasks'], after['tasks']), 1))
+        timeline.append({
+            'revision': frame['revision'], 'removed_exceptions': removed,
+            'before_finish': before['scheduled_finish'], 'after_finish': after['scheduled_finish'],
+            'before_complete': before['complete_forecast'], 'after_complete': after['complete_forecast'],
+            'newly_scheduled': [i for i, (old, new) in pairs
+                                if old['status'] != 'scheduled' and new['status'] == 'scheduled'],
+            'still_held': [i for i, (_, new) in pairs if new['status'] == 'held'],
+            'newly_late': [i for i, (old, new) in pairs if not old['late_by_min'] and new['late_by_min']],
+            'changes': compare_frames(frame, proposed)['tasks']})
+    return {'preview_resolve': selected, 'timeline': timeline}
+
+
 def role_row(frame, alias):
     """Count forecast work only, using this frame's role assignments."""
     inputs = frame['inputs']
@@ -396,6 +427,8 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--deadlines', action='store_true',
                        help='review dated tasks, forecast or completion evidence and delay bounds across the range')
+    group.add_argument('--preview-resolve', type=int, nargs='+', action='extend', metavar='N',
+                       help='forecast clearing all open exceptions on selected task numbers at each revision')
     group.add_argument('--role', type=int, metavar='N',
                        help='trace scheduled load, peak staffing and unscheduled tasks for one numeric role')
     group.add_argument('--task', type=int, metavar='N',
@@ -409,6 +442,8 @@ def main():
             left, right = args.compare
             demand(left in frames and right in frames)
             result = compare_frames(frames[left], frames[right])
+        elif args.preview_resolve is not None:
+            result = preview_resolution(frames, args.preview_resolve)
         elif args.role is not None:
             result = {'role': args.role, 'timeline': [role_row(frame, args.role) for frame in frames.values()]}
         elif args.task is not None:
