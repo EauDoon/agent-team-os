@@ -392,44 +392,47 @@ def preview_effect(frame, inputs):
         'changes': compare_frames(frame, proposed)['tasks']}
 
 
-def preview_staffing(frames, workers, staff):
-    """Apply one hypothetical staffing proposal independently to each verified calendar."""
-    demand(len(workers) == 1)
-    count = integer(workers[0], 1, 64)
-    caps = {alias: integer(cap, 0, 64) for alias, cap in staff}
-    active = {task['role'] for frame in frames.values() for task in frame['inputs']['tasks']}
-    demand(len(caps) == len(staff) and caps.keys() <= active)
+def preview_changes(frames, workers, staff, aliases):
+    """Replay each proposal once, including interactions between holds and staffing."""
+    result = {}
+    caps = {}
+    if workers is not None:
+        demand(len(workers) == 1)
+        count = integer(workers[0], 1, 64)
+        caps = {alias: integer(cap, 0, 64) for alias, cap in staff}
+        active = {task['role'] for frame in frames.values() for task in frame['inputs']['tasks']}
+        demand(len(caps) == len(staff) and caps.keys() <= active)
+        result['preview_staffing'] = {'workers': count, 'staff': sorted(staff)}
+    selected = sorted(set(aliases or []))
+    if aliases is not None:
+        sources = {i for frame in frames.values() for i, task in enumerate(frame['inputs']['tasks'], 1)
+                   if task['open_exceptions']}
+        demand(len(selected) == len(aliases) and set(selected) <= sources)
+        result['preview_resolve'] = selected
     timeline = []
     for frame in frames.values():
         inputs = deepcopy(frame['inputs'])
-        inputs['workers'] = count
-        assigned = {task['role'] for task in inputs['tasks']}
-        for alias in assigned & caps.keys():
-            inputs['roles'][alias - 1]['cap'] = caps[alias]
-        effect = preview_effect(frame, inputs)
-        timeline.append({**effect, 'before_workers': frame['inputs']['workers'],
-                         'vacant_roles': sorted(caps.keys() - assigned),
-                         'no_longer_scheduled': [item['task'] for item in effect['changes']
-                                                 if item['forecast'].get('status', {}).get('before') == 'scheduled']})
-    return {'preview_staffing': {'workers': count, 'staff': sorted(staff)}, 'timeline': timeline}
-
-
-def preview_resolution(frames, aliases):
-    """Test clearing all exceptions at selected task numbers on independent verified frames."""
-    selected = sorted(set(aliases))
-    sources = {i for frame in frames.values() for i, task in enumerate(frame['inputs']['tasks'], 1)
-               if task['open_exceptions']}
-    demand(len(selected) == len(aliases) and set(selected) <= sources)
-    timeline = []
-    for frame in frames.values():
-        inputs = deepcopy(frame['inputs'])
+        if workers is not None:
+            inputs['workers'] = count
+            assigned = {task['role'] for task in inputs['tasks']}
+            for alias in assigned & caps.keys():
+                inputs['roles'][alias - 1]['cap'] = caps[alias]
         removed = 0
         for alias in selected:
             task = inputs['tasks'][alias - 1]
             removed += task['open_exceptions']
             task['open_exceptions'] = 0
-        timeline.append({**preview_effect(frame, inputs), 'removed_exceptions': removed})
-    return {'preview_resolve': selected, 'timeline': timeline}
+        effect = preview_effect(frame, inputs)
+        if aliases is not None:
+            effect['removed_exceptions'] = removed
+        if workers is not None:
+            effect['before_workers'] = frame['inputs']['workers']
+            effect['vacant_roles'] = sorted(caps.keys() - assigned)
+            effect['no_longer_scheduled'] = [
+                item['task'] for item in effect['changes']
+                if item['forecast'].get('status', {}).get('before') == 'scheduled']
+        timeline.append(effect)
+    return {**result, 'timeline': timeline}
 
 
 def role_row(frame, alias):
@@ -482,8 +485,8 @@ def main():
                        help='trace all scheduling blockers to their sources and dependent tasks')
     group.add_argument('--deadlines', action='store_true',
                        help='review dated tasks, forecast or completion evidence and delay bounds across the range')
-    group.add_argument('--preview-resolve', type=int, nargs='+', action='extend', metavar='N',
-                       help='forecast clearing all open exceptions on selected task numbers at each revision')
+    parser.add_argument('--preview-resolve', type=int, nargs='+', action='extend', metavar='N',
+                        help='forecast clearing task exceptions, optionally together with --preview-staffing')
     group.add_argument('--preview-staffing', type=int, action='append', metavar='WORKERS',
                        help='forecast a shared worker count at each revision, optionally with --staff')
     parser.add_argument('--staff', type=int, nargs=2, action='append', default=[], metavar=('ROLE', 'CAP'),
@@ -495,17 +498,19 @@ def main():
     group.add_argument('--revision', type=int)
     group.add_argument('--compare', type=int, nargs=2, metavar=('BEFORE', 'AFTER'))
     args = parser.parse_args()
+    if args.preview_resolve is not None and (args.blockers or args.deadlines or args.role is not None
+                                             or args.task is not None or args.compare is not None
+                                             or args.revision is not None):
+        parser.error('--preview-resolve can only be combined with a staffing preview')
     try:
         frames = read_review(args.file, args.sha256)
         demand(not args.staff or args.preview_staffing is not None)
-        if args.preview_staffing is not None:
-            result = preview_staffing(frames, args.preview_staffing, args.staff)
+        if args.preview_staffing is not None or args.preview_resolve is not None:
+            result = preview_changes(frames, args.preview_staffing, args.staff, args.preview_resolve)
         elif args.compare is not None:
             left, right = args.compare
             demand(left in frames and right in frames)
             result = compare_frames(frames[left], frames[right])
-        elif args.preview_resolve is not None:
-            result = preview_resolution(frames, args.preview_resolve)
         elif args.role is not None:
             result = {'role': args.role, 'timeline': [role_row(frame, args.role) for frame in frames.values()]}
         elif args.task is not None:

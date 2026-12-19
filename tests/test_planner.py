@@ -1291,3 +1291,40 @@ class PlannerCLI(unittest.TestCase):
             raw = json.dumps(packet).encode('utf-8')
             path.write_bytes(raw)
             self.review(path, hashlib.sha256(raw).hexdigest(), ok=False)
+
+    def test_detached_joint_preview_resumes_work_that_neither_change_can_schedule(self):
+        self.edit(1, 'workers', 2)
+        self.edit(2, 'deadline', 'review', 2)
+        self.edit(3, 'staff', 'Maker', 0)
+        self.edit(4, 'open', 'spec', 'source', '--owner', 'writer')
+        receipt = self.handoff(3, 5)
+        path = self.root / 'handoff.json'
+        raw = path.read_bytes()
+        self.edit(5, 'resolve', 'source')
+        self.edit(6, 'staff', 'Maker', 2)
+        actual = self.call('show')['forecast']
+        self.db.unlink()
+        args = (path, receipt['sha256'])
+        staff = ('--preview-staffing', 2, '--staff', 2, 2)
+        clear = ('--preview-resolve', 5)
+        for change in (staff, clear):
+            self.assertFalse(self.review(*args, *change)['timeline'][-1]['after_complete'])
+        result = self.review(*args, *staff, *clear)
+        self.assertEqual(result, self.review(*args, *clear, *staff))
+        self.assertEqual(result['preview_resolve'], [5])
+        self.assertEqual(result['preview_staffing'], {'workers': 2, 'staff': [[2, 2]]})
+        rows = result['timeline']
+        self.assertEqual([row['removed_exceptions'] for row in rows], [0, 0, 1])
+        self.assertTrue(all(row['after_complete'] for row in rows))
+        self.assertEqual(rows[-1]['newly_scheduled'], [1, 2, 4, 5])
+        self.assertEqual(rows[-1]['after_finish'], actual['scheduled_finish'])
+        self.assertEqual(actual['scheduled_finish'], 3)
+        self.assertEqual(rows[-1]['newly_late'], [4])
+        self.assertEqual(actual['late'], ['review'])
+        for extra in [(5,), (2,), ('--staff', 2, 0)]:
+            self.review(*args, *staff, *clear, *extra, ok=False)
+        conflict = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'review_handoff.py'),
+                                   str(path), '--sha256', args[1], '--preview-resolve', '5', '--blockers'],
+                                  capture_output=True, text=True, timeout=30)
+        self.assertEqual((conflict.returncode, conflict.stdout), (2, ''))
+        self.assertEqual(path.read_bytes(), raw)
