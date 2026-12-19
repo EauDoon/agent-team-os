@@ -185,6 +185,9 @@ class TransferCLI(unittest.TestCase):
         self.assertEqual([len(row['tasks']) for row in role], [1, 0, 1])
         self.assertEqual(role[1]['scheduled_worker_waves'], 0)
         self.assertEqual(role[0]['scheduled_worker_waves'], role[2]['scheduled_worker_waves'])
+        preview = read(current, digest, '--preview-staffing', 2, '--staff', 3, 0)['timeline']
+        self.assertEqual([row['vacant_roles'] for row in preview], [[], [3], []])
+        self.assertEqual([row['after_complete'] for row in preview], [False, True, False])
         middle = document['frames'][1]['inputs']['roles']
         self.assertEqual(middle[2], dict(cap=None, outages=[]))
         middle[1]['cap'] = 7

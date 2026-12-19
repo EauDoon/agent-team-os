@@ -985,6 +985,41 @@ class PlannerCLI(unittest.TestCase):
             self.review(path, receipt['sha256'], '--role', alias, ok=False)
         self.assertEqual(path.read_bytes(), raw)
 
+    def test_detached_staffing_preview_matches_planner_and_preserves_holds(self):
+        self.edit(1, 'workers', 2)
+        self.edit(2, 'deadline', 'review', 3)
+        self.edit(3, 'staff', 'Maker', 0)
+        self.edit(4, 'open', 'spec', 'pending', '--owner', 'author')
+        receipt = self.handoff(3, 5)
+        path = self.root / 'handoff.json'
+        raw = path.read_bytes()
+        self.call('fork', 'trial', '--revision', 4, *self.actor)
+        self.edit(1, 'workers', 1, scenario='trial')
+        self.edit(2, 'staff', 'Maker', 2, scenario='trial')
+        actual = self.call('show', scenario='trial')['forecast']
+        self.db.unlink()
+        args = (path, receipt['sha256'], '--preview-staffing')
+        rows = self.review(*args, 1, '--staff', 2, 2)['timeline']
+        self.assertEqual([row['revision'] for row in rows], [3, 4, 5])
+        self.assertEqual([row['before_complete'] for row in rows], [True, False, False])
+        self.assertEqual([row['after_complete'] for row in rows], [True, True, False])
+        self.assertEqual([row['after_finish'] for row in rows[:2]], [5, 5])
+        self.assertEqual(rows[1]['after_finish'], actual['scheduled_finish'])
+        self.assertEqual(rows[1]['newly_scheduled'], [1, 2, 4])
+        self.assertEqual(rows[0]['newly_late'], [4])
+        self.assertEqual(actual['late'], ['review'])
+        self.assertEqual(rows[2]['still_held'], [1, 2, 4, 5])
+        unchanged = self.review(*args, 2)['timeline']
+        self.assertTrue(all(not row['changes'] for row in unchanged))
+        self.assertFalse(unchanged[1]['after_complete'])
+        stopped = self.review(*args, 2, '--staff', 1, 0, '--staff', 2, 2)['timeline'][0]
+        self.assertEqual(stopped['no_longer_scheduled'], [1, 2, 3, 4, 5])
+        for bad in [(0,), (65,), (1, '--staff', 4, 1), (1, '--staff', 1, -1),
+                    (1, '--staff', 2, 1, '--staff', 2, 2), (1, '--preview-staffing', 2)]:
+            self.review(*args, *bad, ok=False)
+        self.review(path, receipt['sha256'], '--staff', 1, 1, ok=False)
+        self.assertEqual(path.read_bytes(), raw)
+
     def test_detached_resolution_preview_matches_actual_calendar_and_keeps_other_blocks(self):
         self.edit(1, 'workers', 2)
         self.edit(2, 'deadline', 'review', 2)
