@@ -100,6 +100,15 @@ Role pools share the total worker limit. A zero-slot role makes its unfinished a
 
 ## Changes, exceptions and recovery
 
+To find the owners of every exception holding a task, run
+`preview-resolve --for-task review --revision N`. Repeat `--for-task`
+for other held tasks. The report groups direct and inherited exception keys
+under `blocking` and lists each owner under `owners`. Review `status_after`
+because clearing every hold can still leave work waiting for approval or staff.
+Each selected task must have a hold. Do not mix task selection with explicit
+keys. If every resolution shares an actor and reason, pass the returned
+`selected` keys and review digest to `apply-resolve` as described below.
+
 To see what would resume if several exceptions closed together, try
 `preview-resolve source input --revision N` with open exception keys.
 Check `newly_scheduled` and `remaining_holds` for the affected work. A task
