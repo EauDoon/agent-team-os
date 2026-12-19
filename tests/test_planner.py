@@ -152,6 +152,36 @@ class PlannerCLI(unittest.TestCase):
         self.edit(5, 'observe', self.input)
         self.call('preview-estimates', '--set', 'memo', 3, ok=False)
 
+    def test_effort_room_preserves_deadlines_and_refuses_settled_work(self):
+        self.edit(1, 'deadline', 'review', 6)
+        original = self.db.read_bytes()
+        result = self.call('effort-room', 'build', '--revision', 2, '--finish-by', 8)
+        # At three waves the review finishes at six, before the final memo at seven.
+        self.assertEqual(result['qualified'], [1, 2, 3])
+        self.assertEqual(result['extra_waves'], 2)
+        self.assertEqual(result['trials'][2]['finish'], 7)
+        self.assertEqual(result['trials'][3]['late'], ['review'])
+        self.assertEqual(result['trials'][-1]['value'], 64)
+        self.assertEqual(self.db.read_bytes(), original)
+        self.edit(2, 'accept', 'spec')
+        self.call('effort-room', 'spec', '--revision', 3, '--finish-by', 8, ok=False)
+        self.call('effort-room', 'missing', '--revision', 3, '--finish-by', 8, ok=False)
+        self.call('effort-room', 'memo', '--revision', 3, '--finish-by', 0, ok=False)
+
+    def test_outage_start_search_matches_individual_previews_and_skips_overlap(self):
+        self.edit(1, 'outage', 'Maker', 5, 6)
+        args = ('outage-starts', 'Maker', '--revision', 2, '--duration', 2, '--finish-by', 7)
+        original = self.db.read_bytes()
+        result = self.call(*args, '--first', 1, '--last', 5)
+        for trial in result['trials'][:3]:
+            compare = self.call('preview-staffing', '--revision', 2, '--outage', 'Maker',
+                                trial['value'], trial['end'])
+            self.assertEqual(trial['finish'], compare['after_finish'])
+        self.assertEqual([r['problems'] for r in result['trials'][3:]], [['overlap'], ['overlap']])
+        self.call(*args, '--first', 5, '--last', 4, ok=False)
+        self.call(*args, '--first', 1, '--last', 65, ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+
     def test_shortlist_refuses_partial_or_uncertain_and_relaxed_plans(self):
         self.edit(1, 'deadline', 'review', 5)
         self.call('fork', 'trial', '--revision', 2, *self.actor)

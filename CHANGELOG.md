@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Search for tolerable effort increases and for role outage dates that preserve deadlines and the selected finish target.
+
 - Replay whole planning archives in `review_handoff.py --archive` and trace slips and recoveries with `--deadline-changes`.
 
 - Review competing and matching edits against the original scenario with `review-fork`.

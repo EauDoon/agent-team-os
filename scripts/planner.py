@@ -743,6 +743,62 @@ def estimates(db, args, name, revision, state):
     return {**receipt, **detail, 'from_revision': revision}
 
 
+def forecast_problems(report, finish_by, relaxed=()):
+    problems = []
+    if not report['complete_forecast']:
+        problems.append('incomplete')
+    if report['scheduled_finish'] > finish_by:
+        problems.append('past_target')
+    if relaxed:
+        problems.append('relaxed_deadlines')
+    for key in ('late', 'unforecastable_deadlines', 'unverified_completion_deadlines'):
+        if report[key]:
+            problems.append(key)
+    return problems
+
+
+def forecast_trial(candidate, value, target):
+    report = forecast(candidate)
+    return {'value': value, 'finish': report['scheduled_finish'], 'late': report['late'],
+            'problems': forecast_problems(report, target)}
+
+
+def search_calendar(args, revision, state):
+    """Enumerate bounded alternatives at one pinned revision, without creating forks."""
+    if not 1 <= args.finish_by <= 2**53 - 1:
+        raise RecordError('finish target must be a positive calendar wave')
+    trials = []
+    result = {'scenario': args.scenario, 'revision': revision, 'finish_by': args.finish_by, 'trials': trials}
+    if args.command == 'effort-room':
+        key = args.assignment
+        if key not in assignments_by_id(state):
+            raise RecordError('unknown assignment')
+        if key in state['accepted'] or key in state.get('observations', {}):
+            raise RecordError('estimate only unobserved, unaccepted work')
+        current = state['efforts'].get(key, 1)
+        for waves in range(current, 65):
+            candidate = {**state, 'efforts': {**state['efforts'], key: waves}}
+            trials.append(forecast_trial(candidate, waves, args.finish_by))
+        qualified = [trial['value'] for trial in trials if not trial['problems']]
+        maximum = max(qualified, default=None)
+        return {**result, 'assignment': key, 'current_effort': current, 'qualified': qualified,
+                'maximum_effort': maximum, 'extra_waves': maximum - current if maximum is not None else None}
+    if not state.get('through_wave', 0) < args.first <= args.last < args.first + 64:
+        raise RecordError('select one to 64 future starting waves')
+    if not 1 <= args.duration <= 4096 or args.last + args.duration - 1 > 2**53 - 1:
+        raise RecordError('outage duration or end is outside calendar limits')
+    for first in range(args.first, args.last + 1):
+        last = first + args.duration - 1
+        if any(a <= last and first <= b for a, b in state['outages'].get(args.role, [])):
+            trials.append({'value': first, 'end': last, 'finish': None, 'late': [], 'problems': ['overlap']})
+            continue
+        candidate = {**state, 'outages': {role: list(windows) for role, windows in state['outages'].items()}}
+        change(candidate, argparse.Namespace(command='outage', role=args.role, first=first, last=last))
+        trials.append({**forecast_trial(candidate, first, args.finish_by), 'end': last})
+    return {**result, 'role': args.role, 'duration': args.duration,
+            'qualified': [trial['value'] for trial in trials if not trial['problems']]}
+
+
 def shortlist(db, args, revision, state):
     """Screen pinned alternatives under the recorded scheduler in a single read."""
     if not 1 <= args.finish_by <= 2**53 - 1:
@@ -764,16 +820,7 @@ def shortlist(db, args, revision, state):
         report = forecast(candidate)
         relaxed = sorted(key for key, due in state['deadlines'].items()
                          if key not in candidate['deadlines'] or candidate['deadlines'][key] > due)
-        problems = []
-        if not report['complete_forecast']:
-            problems.append('incomplete')
-        if report['scheduled_finish'] > args.finish_by:
-            problems.append('past_target')
-        if relaxed:
-            problems.append('relaxed_deadlines')
-        for key in ('late', 'unforecastable_deadlines', 'unverified_completion_deadlines'):
-            if report[key]:
-                problems.append(key)
+        problems = forecast_problems(report, args.finish_by, relaxed)
         identity = {'scenario': name, 'revision': pin}
         rows.append({**identity, 'scheduled_finish': report['scheduled_finish'],
                      'complete_forecast': report['complete_forecast'], 'problems': problems,
@@ -807,6 +854,8 @@ def run(args):
         revision, state = load(db, name, getattr(args, 'revision', None))
         if args.command in ('preview-estimates', 'apply-estimates'):
             return estimates(db, args, name, revision, state)
+        if args.command in ('effort-room', 'outage-starts'):
+            return search_calendar(args, revision, state)
         if args.command == 'shortlist':
             return shortlist(db, args, revision, state)
         if args.command in ('review-recall', 'recall-signoff'):
@@ -1081,6 +1130,8 @@ def parser():
         'review-rechecks': 'find stale observations ready for a new report and the holds or approvals still needed',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
+        'effort-room': 'find higher estimates that still meet the finish target and deadlines',
+        'outage-starts': 'find role outage windows that preserve the finish target and deadlines',
         'shortlist': 'find complete plans meeting a target without relaxing the reference deadlines',
         'preview-estimates': 'forecast a set of revised effort estimates together',
         'apply-estimates': 'record all reviewed effort estimates atomically',
@@ -1181,6 +1232,13 @@ def parser():
     sub['effort'].add_argument('waves', type=int)
     sub['preview-effort'].add_argument('assignment')
     sub['preview-effort'].add_argument('waves', type=int)
+    for key in ('effort-room', 'outage-starts'):
+        sub[key].add_argument('--revision', type=int, required=True, help='pinned scenario revision')
+        sub[key].add_argument('--finish-by', type=int, required=True, metavar='WAVE')
+    sub['effort-room'].add_argument('assignment')
+    sub['outage-starts'].add_argument('role')
+    for flag in ('--duration', '--first', '--last'):
+        sub['outage-starts'].add_argument(flag, type=int, required=True)
     sub['shortlist'].add_argument('--revision', type=int, required=True, help='reference deadline revision')
     sub['shortlist'].add_argument('--finish-by', type=int, required=True, metavar='WAVE')
     sub['shortlist'].add_argument('--candidate', nargs=2, action='append', required=True,

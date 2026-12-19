@@ -38,6 +38,28 @@ forecasts, including their own observations and dependencies. It does
 not establish that assumptions are equivalent or that a different schedule
 could never work. Select up to 64 distinct scenario and revision pairs.
 
+## Check longer work or a planned absence
+
+Use one saved revision to evaluate a range of options without making forks.
+For the opening plan, try these searches from revision 2, before setting the deadline.
+
+```sh
+python3 scripts/planner.py team.sqlite effort-room build --revision 2 --finish-by 6
+python3 scripts/planner.py team.sqlite outage-starts Maker --duration 2 --first 1 --last 6 --revision 2 --finish-by 6
+```
+
+The effort search checks the current estimate and every longer estimate through
+64 waves. Use it only for unobserved, unaccepted work. Read the exact list
+under `qualified`. A null maximum means no tested option qualified.
+The absence search checks each inclusive start from first to last, up to 64
+future starts. A duration of two at wave 3 covers waves 3 and 4. Existing
+outages remain in place and overlapping proposals are listed separately.
+
+Both commands retain the current deadlines and use the recorded scheduler.
+A partial forecast, uncertain deadline, late assignment or missed finish
+target disqualifies a trial. Inspect its reasons before deciding. The
+searches leave the calendar, estimate and history unchanged.
+
 ## Review changes since a fork
 
 Compare two pinned revisions against the verified point where the alternative
