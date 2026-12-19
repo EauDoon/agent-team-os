@@ -51,7 +51,7 @@ SCHEMA = """CREATE TABLE revisions (
     scenario TEXT NOT NULL, revision INTEGER NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL,
     operation TEXT NOT NULL, detail TEXT NOT NULL, recorded TEXT NOT NULL, digest TEXT NOT NULL,
     snapshot TEXT NOT NULL, PRIMARY KEY (scenario, revision))"""
-MUTATIONS = ('effort', 'workers', 'staff', 'outage', 'deadline', 'accept', 'retract',
+MUTATIONS = ('apply-staffing', 'effort', 'workers', 'staff', 'outage', 'deadline', 'accept', 'retract',
              'depend', 'open', 'resolve', 'restore', 'remove-outage', 'clear-deadline',
              'observe', 'amend')
 
@@ -566,6 +566,27 @@ def preview_restore(db, name, revision, state, target):
             'impact': compare_forecasts(forecast(state), forecast(saved))}
 
 
+def staffing_changes(args):
+    if len(args.workers) > 1 or len({role for role, _ in args.staff}) != len(args.staff):
+        raise RecordError('specify the worker count and each role at most once')
+    if args.workers:
+        yield 'workers', {'count': args.workers[0]}
+    for role, count in args.staff:
+        try:
+            slots = int(count)
+        except ValueError:
+            raise RecordError('role capacity must be an integer') from None
+        yield 'staff', {'role': role, 'count': slots}
+    # Remove old windows first so a replacement can overlap its predecessor.
+    for operation, windows in (('remove-outage', args.remove_outage), ('outage', args.outage)):
+        for role, first, last in windows:
+            try:
+                start, end = int(first), int(last)
+            except ValueError:
+                raise RecordError('outage waves must be integers') from None
+            yield operation, {'role': role, 'first': start, 'last': end}
+
+
 def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
@@ -663,35 +684,33 @@ def run(args):
         if args.command == 'deadline-check':
             return {'scenario': name, 'revision': revision, **deadline_check(state, args.role_slot)}
         if args.command in ('preview-effort', 'preview-observation', 'preview-amend',
-                            'preview-depend', 'preview-retract', 'preview-resolve', 'preview-staffing'):
+                            'preview-depend', 'preview-retract', 'preview-resolve', 'preview-staffing', 'apply-staffing'):
             before = forecast(state)
             original = encode(state)
             if args.command in ('preview-observation', 'preview-amend'):
                 record, source_digest = load_json_snapshot(args.record)
                 detail = observe(state, record, amend=args.command == 'preview-amend')
                 detail['source_sha256'] = source_digest
-            elif args.command == 'preview-staffing':
-                if len(args.workers) > 1 or len({role for role, _ in args.staff}) != len(args.staff):
-                    raise RecordError('specify the worker count and each role at most once')
-                # The original forecast references the role caps. Keep its comparison baseline intact.
+            elif args.command in ('preview-staffing', 'apply-staffing'):
+                # Keep the original forecast's calendar intact while changing the copy.
                 state = json.loads(original)
-                if args.workers:
-                    change(state, argparse.Namespace(command='workers', count=args.workers[0]))
-                for role, count in args.staff:
-                    try:
-                        slots = int(count)
-                    except ValueError:
-                        raise RecordError('role capacity must be an integer') from None
-                    change(state, argparse.Namespace(command='staff', role=role, count=slots))
-                # Remove old windows first so a replacement can overlap its predecessor.
-                for operation, windows in (('remove-outage', args.remove_outage), ('outage', args.outage)):
-                    for role, first, last in windows:
-                        try:
-                            start, end = int(first), int(last)
-                        except ValueError:
-                            raise RecordError('outage waves must be integers') from None
-                        change(state, argparse.Namespace(command=operation, role=role, first=start, last=end))
-                detail = {'workers': state['workers'], 'role_caps': state['role_caps']}
+                proposal = list(staffing_changes(args))
+                review = digest(encode([name, revision, digest(original), proposal]))
+                apply = args.command == 'apply-staffing'
+                if apply and (args.expect != revision or args.review_sha256 != review):
+                    raise RecordError('staffing review does not match this scenario, revision and proposal')
+                current = revision
+                for operation, settings in proposal:
+                    unchanged = ((operation == 'workers' and state['workers'] == settings['count']) or
+                                 (operation == 'staff' and state['role_caps'].get(settings['role']) == settings['count']))
+                    change(state, argparse.Namespace(command=operation, **settings))
+                    if apply and not unchanged:
+                        # A later invalid window or a net no-op rolls back the entire transaction.
+                        current += 1
+                        receipt = append(db, name, current, args, state,
+                                         {**settings, 'acceptance_removed': [], 'review_sha256': review},
+                                         operation=operation)
+                detail = {'workers': state['workers'], 'role_caps': state['role_caps'], 'review_sha256': review}
                 if args.remove_outage or args.outage:
                     detail['outages'] = state['outages']
             elif args.command == 'preview-resolve':
@@ -720,6 +739,8 @@ def run(args):
             if encode(state) == original:
                 raise RecordError('operation leaves the scenario unchanged')
             after = forecast(state)
+            if args.command == 'apply-staffing':
+                return {**receipt, 'from_revision': revision, 'review_sha256': review}
             if args.command == 'preview-resolve':
                 affected = set().union(*(before['exception_impact'][key] for key in args.keys))
                 detail['remaining_holds'] = {
@@ -814,6 +835,7 @@ def parser():
         'review-rechecks': 'find stale observations ready for a new report and the holds or approvals still needed',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
+        'apply-staffing': 'record a reviewed staffing proposal in one transaction',
         'preview-staffing': 'forecast staffing and role outage changes together',
         'preview-resolve': 'forecast the result of lifting one or more open exceptions together',
         'preview-depend': 'preview approvals and work affected by replacing direct prerequisites',
@@ -903,13 +925,15 @@ def parser():
     sub['effort'].add_argument('waves', type=int)
     sub['preview-effort'].add_argument('assignment')
     sub['preview-effort'].add_argument('waves', type=int)
-    sub['preview-staffing'].add_argument('--workers', type=int, action='append', default=[], metavar='COUNT')
-    sub['preview-staffing'].add_argument('--staff', nargs=2, action='append', default=[],
-                                         metavar=('ROLE', 'COUNT'), help='repeat for distinct roles')
-    for option in ('--remove-outage', '--outage'):
-        sub['preview-staffing'].add_argument(option, nargs=3, action='append', default=[],
-                                             metavar=('ROLE', 'FIRST', 'LAST'),
-                                             help='repeat for multiple windows, removals applied first')
+    sub['apply-staffing'].add_argument('--review-sha256', required=True, help='digest from preview-staffing')
+    for key in ('preview-staffing', 'apply-staffing'):
+        sub[key].add_argument('--workers', type=int, action='append', default=[], metavar='COUNT')
+        sub[key].add_argument('--staff', nargs=2, action='append', default=[],
+                              metavar=('ROLE', 'COUNT'), help='repeat for distinct roles')
+        for option in ('--remove-outage', '--outage'):
+            sub[key].add_argument(option, nargs=3, action='append', default=[],
+                                  metavar=('ROLE', 'FIRST', 'LAST'),
+                                  help='repeat for multiple windows, removals applied first')
     sub['preview-resolve'].add_argument('keys', nargs='+', help='distinct open exception keys')
     for key in ('preview-effort', 'preview-observation', 'preview-amend', 'preview-depend',
                 'preview-retract', 'preview-resolve', 'preview-staffing'):
