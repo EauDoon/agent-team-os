@@ -13,6 +13,9 @@ identifies the package built from that revision.
 
 ### Added
 
+- Review effort changes together and record the exact set atomically with `preview-estimates` and `apply-estimates`.
+- Screen saved scenarios for a finish target and preserved commitments with `shortlist`.
+
 - Save every planning scenario, revision and effort case in a standalone workspace with `planner.py backup` while the original is open.
 
 - Record a reviewed set of hold resolutions together with `planner.py apply-resolve`. A failed write leaves all selected holds open.

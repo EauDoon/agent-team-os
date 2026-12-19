@@ -20,7 +20,41 @@ The baseline places requirements in wave 1, build in waves 2–4 and review in w
 
 The source plan and its SHA-256 are stored at import. Each subsequent invocation reopens the workspace independently. `--scenario NAME` selects a scenario before the command. The initial name is `baseline`. Use `list` to find every head. `show --revision N` replays a historical forecast and exposes the saved plan, accepted outputs and assumptions. Read commands return one consistent snapshot even while another process records a change.
 
+## Choose among saved alternatives
+
+Screen several pinned forecasts in one read, using the deadlines from
+a reference revision. For the two scenarios above, try the following.
+
+```sh
+python3 scripts/planner.py team.sqlite shortlist --revision 3 --finish-by 6 --candidate baseline 3 --candidate delayed 2
+```
+
+Neither plan qualifies because both miss the review deadline. Each row
+lists the reasons for exclusion. A candidate must have a complete schedule
+that finishes by the target, retain every reference deadline at the same
+or an earlier wave, and meet all its own deadlines, including new ones.
+Unverified dates disqualify a plan. The result compares the recorded
+forecasts, including their own observations and dependencies. It does
+not establish that assumptions are equivalent or that a different schedule
+could never work. Select up to 64 distinct scenario and revision pairs.
+
 ## Capacity assumptions
+
+To revise several estimates at once, start from the imported plan and
+check the combined forecast before committing any of the estimates.
+
+```sh
+python3 scripts/planner.py team.sqlite preview-estimates --revision 1 --set requirements 2 --set build 3
+python3 scripts/planner.py team.sqlite apply-estimates --expect 1 --set requirements 2 --set build 3 --review-sha256 DIGEST --actor operator --reason "Revise both estimates"
+```
+
+Run the second command only while revision 1 is current. Replace
+`DIGEST` with the returned `review_sha256`. Each assignment must be
+unobserved and unaccepted, appear once, and change its planned effort.
+Use 1 to 64 waves. The preview includes delayed peers and deadline
+effects. Applying records one ordinary effort revision per assignment
+in sorted ID order. A failed write leaves the whole set unchanged.
+
 
 To decide whether to revise an estimate, try `python3 scripts/planner.py team.sqlite preview-effort build 3 --revision 1`. It forecasts the change without creating a scenario or recording a decision. The report gives the old and proposed finish waves, assignment changes, and deadline effects. Check both completeness flags when work is on hold. The existing `effort` command records the estimate if you choose it. Both commands reject a proposal that leaves the saved state unchanged. A different estimate can still be recorded even when it leaves the finish wave unchanged.
 
