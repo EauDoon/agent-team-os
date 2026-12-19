@@ -51,7 +51,7 @@ SCHEMA = """CREATE TABLE revisions (
     scenario TEXT NOT NULL, revision INTEGER NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL,
     operation TEXT NOT NULL, detail TEXT NOT NULL, recorded TEXT NOT NULL, digest TEXT NOT NULL,
     snapshot TEXT NOT NULL, PRIMARY KEY (scenario, revision))"""
-MUTATIONS = ('apply-resolve', 'apply-staffing', 'effort', 'workers', 'staff', 'outage', 'deadline', 'accept', 'retract',
+MUTATIONS = ('apply-estimates', 'apply-resolve', 'apply-staffing', 'effort', 'workers', 'staff', 'outage', 'deadline', 'accept', 'retract',
              'depend', 'open', 'resolve', 'restore', 'remove-outage', 'clear-deadline',
              'observe', 'amend')
 
@@ -629,6 +629,87 @@ def staffing_changes(args):
             yield operation, {'role': role, 'first': start, 'last': end}
 
 
+def estimates(db, args, name, revision, state):
+    """Review the combined schedule, then record ordinary effort events atomically."""
+    original = encode(state)
+    candidate = json.loads(original)
+    selected = {}
+    for key, amount in args.estimates:
+        if key in selected:
+            raise RecordError('specify each assignment once')
+        if key in state['accepted'] or key in state.get('observations', {}):
+            raise RecordError('estimate only unobserved, unaccepted work')
+        try:
+            waves = int(amount)
+        except ValueError:
+            raise RecordError('effort must be an integer') from None
+        change(candidate, argparse.Namespace(command='effort', assignment=key, waves=waves))
+        previous = state['efforts'].get(key, 1)
+        if previous == waves:
+            raise RecordError('each estimate must change the planned effort')
+        selected[key] = {'previous': previous, 'waves': waves}
+    review = digest(encode(['estimates', name, revision, digest(original), selected]))
+    detail = {'review_sha256': review, 'estimates': selected}
+    if args.command == 'preview-estimates':
+        before, after = forecast(state), forecast(candidate)
+        return {'scenario': name, 'revision': revision, **detail,
+                'before_finish': before['scheduled_finish'], 'after_finish': after['scheduled_finish'],
+                'before_complete': before['complete_forecast'], 'after_complete': after['complete_forecast'],
+                'impact': compare_forecasts(before, after)}
+    if args.expect != revision or args.review_sha256 != review:
+        raise RecordError('review the current scenario and exact estimates again')
+    for current, key in enumerate(sorted(selected), revision + 1):
+        waves = selected[key]['waves']
+        state['efforts'][key] = waves
+        receipt = append(db, name, current, args, state,
+                         {'assignment': key, 'waves': waves, 'acceptance_removed': [],
+                          'review_sha256': review}, operation='effort')
+    return {**receipt, **detail, 'from_revision': revision}
+
+
+def shortlist(db, args, revision, state):
+    """Screen pinned alternatives under the recorded scheduler in a single read."""
+    if not 1 <= args.finish_by <= 2**53 - 1:
+        raise RecordError('finish target must be a positive calendar wave')
+    if len(args.candidate) > 64:
+        raise RecordError('select up to 64 alternatives')
+    rows, qualified, seen = [], [], set()
+    for name, value in args.candidate:
+        try:
+            pin = int(value)
+        except ValueError:
+            raise RecordError('candidate revision must be an integer') from None
+        if (name, pin) in seen:
+            raise RecordError('select each scenario revision only once')
+        seen.add((name, pin))
+        _, candidate = load(db, name, pin)
+        if candidate['source_sha256'] != state['source_sha256']:
+            raise RecordError('all scenarios must share the same source plan')
+        report = forecast(candidate)
+        relaxed = sorted(key for key, due in state['deadlines'].items()
+                         if key not in candidate['deadlines'] or candidate['deadlines'][key] > due)
+        problems = []
+        if not report['complete_forecast']:
+            problems.append('incomplete')
+        if report['scheduled_finish'] > args.finish_by:
+            problems.append('past_target')
+        if relaxed:
+            problems.append('relaxed_deadlines')
+        for key in ('late', 'unforecastable_deadlines', 'unverified_completion_deadlines'):
+            if report[key]:
+                problems.append(key)
+        identity = {'scenario': name, 'revision': pin}
+        rows.append({**identity, 'scheduled_finish': report['scheduled_finish'],
+                     'complete_forecast': report['complete_forecast'], 'problems': problems,
+                     'relaxed_deadlines': relaxed, 'late': report['late'],
+                     'unverified_completion_deadlines': report['unverified_completion_deadlines'],
+                     'unforecastable_deadlines': report['unforecastable_deadlines']})
+        if not problems:
+            qualified.append(identity)
+    return {'scenario': args.scenario, 'revision': revision, 'finish_by': args.finish_by,
+            'candidates': rows, 'qualified': qualified}
+
+
 def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
@@ -648,6 +729,10 @@ def run(args):
         if args.command == 'effort-reconciliation':
             return effort_study(db, name, args.revision, args.calendar_revision)
         revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command in ('preview-estimates', 'apply-estimates'):
+            return estimates(db, args, name, revision, state)
+        if args.command == 'shortlist':
+            return shortlist(db, args, revision, state)
         if args.command in ('review-recall', 'recall-signoff'):
             if args.command == 'recall-signoff' and args.expect != revision:
                 raise RecordError('stale revision; review the current recall impact')
@@ -894,6 +979,9 @@ def parser():
         'review-rechecks': 'find stale observations ready for a new report and the holds or approvals still needed',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
+        'shortlist': 'find complete plans meeting a target without relaxing the reference deadlines',
+        'preview-estimates': 'forecast a set of revised effort estimates together',
+        'apply-estimates': 'record all reviewed effort estimates atomically',
         'apply-staffing': 'record a reviewed staffing proposal in one transaction',
         'preview-staffing': 'forecast staffing and role outage changes together',
         'apply-resolve': 'record a reviewed group of exception resolutions in one transaction',
@@ -986,6 +1074,15 @@ def parser():
     sub['effort'].add_argument('waves', type=int)
     sub['preview-effort'].add_argument('assignment')
     sub['preview-effort'].add_argument('waves', type=int)
+    sub['shortlist'].add_argument('--revision', type=int, required=True, help='reference deadline revision')
+    sub['shortlist'].add_argument('--finish-by', type=int, required=True, metavar='WAVE')
+    sub['shortlist'].add_argument('--candidate', nargs=2, action='append', required=True,
+                                  metavar=('SCENARIO', 'REVISION'), help='repeat for each alternative')
+    for key in ('preview-estimates', 'apply-estimates'):
+        sub[key].add_argument('--set', dest='estimates', nargs=2, action='append', required=True,
+                              metavar=('ID', 'WAVES'), help='repeat for distinct unobserved assignments')
+    sub['preview-estimates'].add_argument('--revision', type=int, help='pin a saved revision')
+    sub['apply-estimates'].add_argument('--review-sha256', required=True, help='digest from preview-estimates')
     sub['apply-staffing'].add_argument('--review-sha256', required=True, help='digest from preview-staffing')
     for key in ('preview-staffing', 'apply-staffing'):
         sub[key].add_argument('--workers', type=int, action='append', default=[], metavar='COUNT')
