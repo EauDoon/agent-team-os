@@ -117,6 +117,64 @@ class PlannerCLI(unittest.TestCase):
         self.call('backup', '--output', output, ok=False)
         self.assertFalse(output.exists())
 
+    def test_estimate_set_replays_combined_impact_and_rolls_back_interruption(self):
+        self.edit(1, 'deadline', 'review', 5)
+        pairs = ('--set', 'spec', 2, '--set', 'build', 3)
+        original = self.db.read_bytes()
+        review = self.call('preview-estimates', *pairs, '--revision', 2)
+        self.assertEqual(review['after_finish'], 8)
+        self.assertEqual(review['impact']['newly_late'], ['review'])
+        pin = ('--review-sha256', review['review_sha256'])
+        for invalid in (('--set', 'spec', 1), ('--set', 'unknown', 2), ('--set', 'memo', 65),
+                        (*pairs, '--set', 'spec', 3)):
+            self.call('preview-estimates', *invalid, ok=False)
+        self.edit(2, 'apply-estimates', *pin, *pairs[:-1], 4, ok=False)
+        self.edit(1, 'apply-estimates', *pin, *pairs, ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("CREATE TRIGGER interrupted BEFORE INSERT ON revisions WHEN NEW.revision=4 "
+                       "BEGIN SELECT RAISE(ABORT, 'interrupted'); END")
+        self.edit(2, 'apply-estimates', *pin, *pairs, ok=False)
+        self.assertEqual(self.call('show')['revision'], 2)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute('DROP TRIGGER interrupted')
+        result = self.edit(2, 'apply-estimates', *pin, *pairs[3:], *pairs[:3])
+        self.assertEqual((result['from_revision'], result['revision']), (2, 4))
+        comparison = self.call('compare', 'baseline', '--revision', 2, '--other-revision', 4)
+        self.assertEqual(review['impact'], {k: comparison[k] for k in review['impact']})
+        wire = self.handoff(2, 4)
+        self.assertTrue(self.review(self.root / 'handoff.json', wire['sha256'])['ok'])
+        self.edit(4, 'accept', 'spec')
+        self.call('preview-estimates', '--set', 'spec', 4, ok=False)
+        self.input.write_text(json.dumps({'through_wave': 1, 'assignments': [
+            {'id': 'memo', 'spent': 1, 'remaining': 1}]}), encoding='utf-8')
+        self.edit(5, 'observe', self.input)
+        self.call('preview-estimates', '--set', 'memo', 3, ok=False)
+
+    def test_shortlist_refuses_partial_or_uncertain_and_relaxed_plans(self):
+        self.edit(1, 'deadline', 'review', 5)
+        self.call('fork', 'trial', '--revision', 2, *self.actor)
+        self.edit(1, 'open', 'build', 'wait', '--owner', 'maker', scenario='trial')
+        self.edit(2, 'resolve', 'wait', scenario='trial')
+        self.edit(3, 'clear-deadline', 'review', scenario='trial')
+        self.edit(4, 'effort', 'memo', 2, scenario='trial')
+        self.edit(2, 'accept', 'spec')
+        self.edit(3, 'deadline', 'spec', 1)
+        original = self.db.read_bytes()
+        query = ('shortlist', '--revision', 2, '--finish-by', 5, '--candidate', 'baseline', 4)
+        for rev in range(1, 6):
+            query += ('--candidate', 'trial', rev)
+        result = self.call(*query)
+        self.assertEqual(result['qualified'], [{'scenario': 'trial', 'revision': rev} for rev in (1, 3)])
+        rows = result['candidates']
+        self.assertEqual(rows[0]['unverified_completion_deadlines'], ['spec'])
+        self.assertIn('incomplete', rows[2]['problems'])
+        self.assertEqual(rows[4]['relaxed_deadlines'], ['review'])
+        self.assertIn('past_target', rows[5]['problems'])
+        for pair in (('trial', 1), ('trial', 6), ('absent', 1)):
+            self.call(*query, '--candidate', *pair, ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+
     def test_preview_joint_staffing_matches_a_fork_and_rejects_partial_proposals(self):
         self.edit(1, 'staff', 'Analyst', 0)
         self.edit(2, 'staff', 'Maker', 0)
