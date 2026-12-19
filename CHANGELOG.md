@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Preview clearing holds and restoring staffing together in one planning handoff to see which tasks resume and which deadlines slip.
+
 - Find overlapping scheduling blockers and all affected tasks across a handoff with `review_handoff.py --blockers`.
 
 - Preview worker and role limits across a planning handoff with `review_handoff.py --preview-staffing`. See which tasks lose a schedule or miss a deadline.
