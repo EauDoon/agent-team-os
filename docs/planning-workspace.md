@@ -30,15 +30,25 @@ test two workers in the same forecast, run
 Repeat either window option to test several changes. The preview removes
 exact recorded windows before adding new ones and rejects overlaps in
 the resulting calendar. Check `outages` for the proposed calendar.
-Record those decisions separately with `remove-outage` and `outage`.
 
 To try a staffing plan without creating a fork, run
 `preview-staffing --workers 2 --staff Analyst 1 --staff Maker 1 --revision 5`.
 Omit settings that should stay unchanged. Use each role at most once with `--staff`.
 Check `after_complete` and the deadline changes under `impact`. A role can
 still lack capacity during an outage. This forecasts the normal schedule
-and leaves all saved decisions intact. Use `workers` and `staff` separately
-to record any changes.
+and leaves all saved decisions intact. To record the whole proposal,
+copy the preview's `review_sha256` into the following command in place of `DIGEST` and repeat the same options.
+
+```sh
+python3 scripts/planner.py team.sqlite apply-staffing --workers 2 --staff Analyst 1 --staff Maker 1 --expect 5 --review-sha256 DIGEST --actor planner --reason "Cover both roles"
+```
+
+The review binds the scenario, revision, saved state and ordered changes.
+The command records all changes in one transaction. It returns the starting
+and final revision numbers. History and handoffs retain one ordinary revision
+per change, with outage removals before additions. Repeating a saved worker
+count or explicit role limit adds no revision. If the plan or proposal changes,
+preview it again. A failed write leaves no partial decision.
 
 Each assignment uses one worker of its role for its declared effort (default one wave, maximum 64). Wave numbers start at one. An assignment uses only prerequisites completed before its wave. Source budgets bound total parallel staffing. Plans without a declared cap start with one worker and allow up to 64. Work units in a routing budget still mean role attempts. Elapsed planning waves and role attempts have different units.
 
