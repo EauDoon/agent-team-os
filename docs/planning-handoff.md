@@ -57,6 +57,20 @@ Source names, objectives, briefs, output names, paths, scenario names, actor nam
 
 The recipient checks the exact file digest and independently derives forecasts from the numeric inputs. A matching digest proves agreement with the retained bytes. Publisher identity and the truth of an operator's reports require separate evidence. Each frame describes the recorded operation category and modeled state. Replaying forecasts cannot reconstruct the omitted decision arguments or authenticate the private history. The recipient tool opens no planning database and applies no decisions.
 
+## Review staffing for one role
+
+Run `python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256 --role 2`
+to see the assigned tasks, staffing cap and outage windows at each revision.
+`scheduled_worker_waves` counts work in forecast segments only. Two workers
+scheduled together for one wave contribute two worker-waves. `peak_workers`
+gives the largest simultaneous count and `peak_wave` the first such wave,
+or null when no work is scheduled.
+
+Check `unscheduled_tasks` before treating a lower peak as spare capacity.
+These tasks have remaining or unestimated work without a schedule.
+A transferred task belongs to its new role from that revision onward.
+The forecast excludes past work, even if the task changes roles.
+
 ## Follow one task
 
 To find a temporary hold even when the first and last forecasts agree, run
