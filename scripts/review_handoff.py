@@ -435,6 +435,38 @@ def preview_changes(frames, workers, staff, aliases):
     return {**result, 'timeline': timeline}
 
 
+def finish_by(frame, target):
+    """Find the first total worker count that meets a finish target under this scheduler."""
+    integer(target, 1, MAX_CALENDAR_WAVE)
+    inputs, recorded = frame['inputs'], frame['forecast']
+    row = {'revision': frame['revision'], 'decision': frame['decision'],
+           'recorded_workers': inputs['workers'], 'through_wave': inputs['through_wave'],
+           'minimum_workers': None}
+    if not recorded['complete_forecast']:
+        return {**row, 'status': 'blocked'}
+    work = [task for task in recorded['tasks'] if task['status'] == 'scheduled']
+    if not work:
+        return {**row, 'status': 'no_work'}
+    waves = target - inputs['through_wave']
+    if waves <= 0:
+        return {**row, 'status': 'elapsed'}
+    # A worker contributes at most one unit per wave. Each task uses at most
+    # one worker, so adding workers beyond the task count cannot change a run.
+    needed = sum(task['remaining_effort'] for task in work)
+    lower = (needed + waves - 1) // waves
+    for count in range(lower, len(work) + 1):
+        # A different order of ready tasks can change the effect of outages.
+        # Check in ascending order without assuming finishes are monotone.
+        report = recorded if count == inputs['workers'] else replay(
+            {**inputs, 'workers': count}, transferred_roles=True)
+        if report['complete_forecast'] and report['scheduled_finish'] <= target:
+            late = [i for i, task in enumerate(report['tasks'], 1)
+                    if task['status'] == 'scheduled' and task['late_by_min']]
+            return {**row, 'status': 'met', 'minimum_workers': count,
+                    'finish': report['scheduled_finish'], 'late_tasks': late}
+    return {**row, 'status': 'missed'}
+
+
 def role_row(frame, alias):
     """Count forecast work only, using this frame's role assignments."""
     inputs = frame['inputs']
@@ -481,6 +513,8 @@ def main():
     parser.add_argument('file', type=Path)
     parser.add_argument('--sha256', required=True, help='expected exact file digest from the operator')
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--finish-by', type=int, metavar='WAVE',
+                       help='find the fewest workers that forecast a complete schedule by WAVE per revision')
     group.add_argument('--blockers', action='store_true',
                        help='trace all scheduling blockers to their sources and dependent tasks')
     group.add_argument('--deadlines', action='store_true',
@@ -500,13 +534,16 @@ def main():
     args = parser.parse_args()
     if args.preview_resolve is not None and (args.blockers or args.deadlines or args.role is not None
                                              or args.task is not None or args.compare is not None
-                                             or args.revision is not None):
+                                             or args.revision is not None or args.finish_by is not None):
         parser.error('--preview-resolve can only be combined with a staffing preview')
     try:
         frames = read_review(args.file, args.sha256)
         demand(not args.staff or args.preview_staffing is not None)
         if args.preview_staffing is not None or args.preview_resolve is not None:
             result = preview_changes(frames, args.preview_staffing, args.staff, args.preview_resolve)
+        elif args.finish_by is not None:
+            result = {'finish_by': args.finish_by,
+                      'timeline': [finish_by(frame, args.finish_by) for frame in frames.values()]}
         elif args.compare is not None:
             left, right = args.compare
             demand(left in frames and right in frames)
