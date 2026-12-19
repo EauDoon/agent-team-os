@@ -7,6 +7,8 @@ from copy import deepcopy
 from functools import lru_cache
 import hashlib
 import hmac
+from io import BytesIO
+import zipfile
 import json
 from pathlib import Path
 import re
@@ -262,7 +264,7 @@ def verify_recall(before, after, roots):
         demand(expected == after)
 
 
-def verify_document(document):
+def verify_document(document, *, previous=None):
     fields(document, ('format', 'frames'))
     demand(document['format'] in (FORMAT, TRANSFER_FORMAT, RECALL_FORMAT))
     transferred_roles = document['format'] != FORMAT
@@ -272,8 +274,8 @@ def verify_document(document):
     frames = document['frames']
     demand(isinstance(frames, list) and 1 <= len(frames) <= MAX_FRAMES)
     verified = {}
-    roles = None
-    roster_size = None
+    roles = None if previous is None else [task['role'] for task in previous['inputs']['tasks']]
+    roster_size = None if previous is None else len(previous['inputs']['roles'])
     first = None
     for index, frame in enumerate(frames):
         recall = isinstance(frame, dict) and frame.get('decision') == 'recall-signoff'
@@ -282,6 +284,7 @@ def verify_document(document):
         rev = integer(frame['revision'], 1, 2**63 - 1)
         if first is None:
             first = rev
+            demand(previous is None or rev == previous['revision'] + 1)
         demand(rev == first + index)
         demand(isinstance(frame['decision'], str) and frame['decision'] in decisions)
         expected = frame['forecast_sha256']
@@ -290,7 +293,7 @@ def verify_document(document):
         grouping = [task['role'] for task in frame['inputs']['tasks']]
         size = len(frame['inputs']['roles'])
         if recall:
-            prior_inputs = verified[rev - 1]['inputs'] if index else None
+            prior_inputs = previous['inputs'] if previous is not None else None
             if prior_inputs is not None:
                 demand(len(prior_inputs['tasks']) == len(grouping))
             verify_recall(prior_inputs, frame['inputs'], frame['recalled_tasks'])
@@ -298,19 +301,45 @@ def verify_document(document):
             demand(len(roles) == len(grouping) and roster_size == size)
             moves = sum(a != b for a, b in zip(roles, grouping))
             if transferred_roles and frame['decision'] == 'transfer-role':
-                prior = verified[rev - 1]
-                verify_transfer(prior['inputs'], frame['inputs'], prior['forecast'])
+                verify_transfer(previous['inputs'], frame['inputs'], previous['forecast'])
             elif not (transferred_roles and frame['decision'] == 'restore'):
                 demand(moves == 0)
         roster_size = size
         roles = grouping
         demand(hmac.compare_digest(sha(canonical(report).encode('ascii')), expected))
-        verified[rev] = {**frame, 'forecast': report}
+        previous = verified[rev] = {**frame, 'forecast': report}
     return verified
 
 
-def read_review(path, expected):
+def read_archive(path, expected):
+    """Replay the complete ordered export, including transitions between files."""
+    # The exporter stores up to 256 uncompressed 1 MiB parts plus ZIP headers.
+    limit = 257 * 1024 * 1024
+    demand(path.is_file() and path.stat().st_size <= limit)
+    with path.open('rb') as stream:
+        raw = stream.read(limit + 1)
+    demand(len(raw) <= limit and hmac.compare_digest(sha(raw), expected))
+    verified = {}
+    prior = None
+    with zipfile.ZipFile(BytesIO(raw)) as archive:
+        parts = archive.infolist()
+        demand(1 <= len(parts) <= 256)
+        for part in parts:
+            demand(part.compress_type == zipfile.ZIP_STORED and part.file_size <= 1024 * 1024)
+            document = parse_json_bytes(archive.read(part))
+            frames = verify_document(document, previous=prior)
+            first, last = next(iter(frames)), next(reversed(frames))
+            demand(part.filename == f'handoff-{first}-{last}.json')
+            demand(len(verified) + len(frames) <= 256)
+            verified.update(frames)
+            prior = frames[last]
+    return verified
+
+
+def read_review(path, expected, *, archive=False):
     demand(isinstance(expected, str) and re.fullmatch('[0-9a-f]{64}', expected))
+    if archive:
+        return read_archive(path, expected)
     raw = read_json_bytes(path)
     if not hmac.compare_digest(sha(raw), expected):
         raise RecordError('handoff bytes differ from the supplied SHA-256')
@@ -507,16 +536,35 @@ def deadline_rows(frame):
     return rows
 
 
+def deadline_changes(frames):
+    """Show changes to dated tasks between adjacent reviews, without inferring earlier history."""
+    changes = []
+    prior = None
+    for rev, frame in frames.items():
+        current = {row['task']: row for row in deadline_rows(frame)}
+        if prior is not None:
+            for task in sorted(prior.keys() | current.keys()):
+                before, after = prior.get(task), current.get(task)
+                if before != after:
+                    changes.append({'revision': rev, 'decision': frame['decision'], 'task': task,
+                                    'before': before, 'after': after})
+        prior = current
+    return changes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_version_flag(parser)
     parser.add_argument('file', type=Path)
+    parser.add_argument('--archive', action='store_true', help='read the whole ZIP from planner handoff --archive')
     parser.add_argument('--sha256', required=True, help='expected exact file digest from the operator')
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--finish-by', type=int, metavar='WAVE',
                        help='find the fewest workers that forecast a complete schedule by WAVE per revision')
     group.add_argument('--blockers', action='store_true',
                        help='trace all scheduling blockers to their sources and dependent tasks')
+    group.add_argument('--deadline-changes', action='store_true',
+                       help='list changed deadline rows between consecutive revisions')
     group.add_argument('--deadlines', action='store_true',
                        help='review dated tasks, forecast or completion evidence and delay bounds across the range')
     parser.add_argument('--preview-resolve', type=int, nargs='+', action='extend', metavar='N',
@@ -532,12 +580,12 @@ def main():
     group.add_argument('--revision', type=int)
     group.add_argument('--compare', type=int, nargs=2, metavar=('BEFORE', 'AFTER'))
     args = parser.parse_args()
-    if args.preview_resolve is not None and (args.blockers or args.deadlines or args.role is not None
+    if args.preview_resolve is not None and (args.blockers or args.deadlines or args.deadline_changes or args.role is not None
                                              or args.task is not None or args.compare is not None
                                              or args.revision is not None or args.finish_by is not None):
         parser.error('--preview-resolve can only be combined with a staffing preview')
     try:
-        frames = read_review(args.file, args.sha256)
+        frames = read_review(args.file, args.sha256, archive=args.archive)
         demand(not args.staff or args.preview_staffing is not None)
         if args.preview_staffing is not None or args.preview_resolve is not None:
             result = preview_changes(frames, args.preview_staffing, args.staff, args.preview_resolve)
@@ -554,6 +602,8 @@ def main():
             result = {'task': args.task, 'timeline': [task_row(frame, args.task) for frame in frames.values()]}
         elif args.blockers:
             result = {'timeline': [blocker_row(frame) for frame in frames.values()]}
+        elif args.deadline_changes:
+            result = {'changes': deadline_changes(frames)}
         elif args.deadlines:
             result = {'timeline': [{'revision': rev, 'decision': frame['decision'],
                                     'deadlines': deadline_rows(frame)} for rev, frame in frames.items()]}
@@ -565,7 +615,7 @@ def main():
                                     **{k: frame['forecast'][k] for k in SUMMARY}} for rev, frame in frames.items()]}
         print(json.dumps({'ok': True, 'sha256': args.sha256, **result}, sort_keys=True, ensure_ascii=True))
         return 0
-    except (RecordError, ValueError, OSError, TypeError, KeyError, RecursionError):
+    except (RecordError, ValueError, OSError, TypeError, KeyError, RecursionError, zipfile.BadZipFile, RuntimeError):
         print(json.dumps({'ok': False, 'reason': 'handoff, digest or requested revisions failed verification'}))
         return 1
 
