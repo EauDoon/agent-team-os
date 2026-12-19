@@ -71,6 +71,27 @@ These tasks have remaining or unestimated work without a schedule.
 A transferred task belongs to its new role from that revision onward.
 The forecast excludes past work, even if the task changes roles.
 
+## Preview staffing changes
+
+Estimate whether two workers and a limit of one worker in role 3 can
+meet the deadlines in each revision.
+
+```sh
+python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256 --preview-staffing 2 --staff 3 1
+```
+
+Set the total worker count from 1 to 64. Optionally repeat `--staff ROLE CAP`
+for distinct roles. A cap of zero removes staffing for that role. Unspecified
+caps, outages and open holds stay in effect. Use roles assigned in at least
+one revision. The reader lists any selected role with no tasks at a given
+revision in `vacant_roles` and skips its cap for that revision.
+
+Compare `newly_scheduled`, `no_longer_scheduled`, `still_held` and
+`newly_late` before relying on `after_finish`. A shorter forecast can
+mean work dropped off the schedule. Check `after_complete`.
+The handoff omits the original plan budget. The operator must check a
+proposal against that budget in the source planner before applying it.
+
 ## Preview clearing holds
 
 A recipient can estimate which work would resume if the operator resolved every

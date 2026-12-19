@@ -348,6 +348,45 @@ def task_row(frame, alias):
             'hold_sources': sorted(key for key in seen if tasks[key - 1]['open_exceptions'])}
 
 
+def preview_effect(frame, inputs):
+    before = frame['forecast']
+    # Original frames passed format-specific checks. Transfers can leave vacant roles.
+    after = replay(inputs, transferred_roles=True) if inputs != frame['inputs'] else before
+    proposed = {**frame, 'inputs': inputs, 'forecast': after}
+    pairs = list(enumerate(zip(before['tasks'], after['tasks']), 1))
+    return {
+        'revision': frame['revision'],
+        'before_finish': before['scheduled_finish'], 'after_finish': after['scheduled_finish'],
+        'before_complete': before['complete_forecast'], 'after_complete': after['complete_forecast'],
+        'newly_scheduled': [i for i, (old, new) in pairs
+                            if old['status'] != 'scheduled' and new['status'] == 'scheduled'],
+        'still_held': [i for i, (_, new) in pairs if new['status'] == 'held'],
+        'newly_late': [i for i, (old, new) in pairs if not old['late_by_min'] and new['late_by_min']],
+        'changes': compare_frames(frame, proposed)['tasks']}
+
+
+def preview_staffing(frames, workers, staff):
+    """Apply one hypothetical staffing proposal independently to each verified calendar."""
+    demand(len(workers) == 1)
+    count = integer(workers[0], 1, 64)
+    caps = {alias: integer(cap, 0, 64) for alias, cap in staff}
+    active = {task['role'] for frame in frames.values() for task in frame['inputs']['tasks']}
+    demand(len(caps) == len(staff) and caps.keys() <= active)
+    timeline = []
+    for frame in frames.values():
+        inputs = deepcopy(frame['inputs'])
+        inputs['workers'] = count
+        assigned = {task['role'] for task in inputs['tasks']}
+        for alias in assigned & caps.keys():
+            inputs['roles'][alias - 1]['cap'] = caps[alias]
+        effect = preview_effect(frame, inputs)
+        timeline.append({**effect, 'before_workers': frame['inputs']['workers'],
+                         'vacant_roles': sorted(caps.keys() - assigned),
+                         'no_longer_scheduled': [item['task'] for item in effect['changes']
+                                                 if item['forecast'].get('status', {}).get('before') == 'scheduled']})
+    return {'preview_staffing': {'workers': count, 'staff': sorted(staff)}, 'timeline': timeline}
+
+
 def preview_resolution(frames, aliases):
     """Test clearing all exceptions at selected task numbers on independent verified frames."""
     selected = sorted(set(aliases))
@@ -362,20 +401,7 @@ def preview_resolution(frames, aliases):
             task = inputs['tasks'][alias - 1]
             removed += task['open_exceptions']
             task['open_exceptions'] = 0
-        before = frame['forecast']
-        # The original roster has already passed format-specific checks. Transfers can leave vacant roles.
-        after = replay(inputs, transferred_roles=True) if removed else before
-        proposed = {**frame, 'inputs': inputs, 'forecast': after}
-        pairs = list(enumerate(zip(before['tasks'], after['tasks']), 1))
-        timeline.append({
-            'revision': frame['revision'], 'removed_exceptions': removed,
-            'before_finish': before['scheduled_finish'], 'after_finish': after['scheduled_finish'],
-            'before_complete': before['complete_forecast'], 'after_complete': after['complete_forecast'],
-            'newly_scheduled': [i for i, (old, new) in pairs
-                                if old['status'] != 'scheduled' and new['status'] == 'scheduled'],
-            'still_held': [i for i, (_, new) in pairs if new['status'] == 'held'],
-            'newly_late': [i for i, (old, new) in pairs if not old['late_by_min'] and new['late_by_min']],
-            'changes': compare_frames(frame, proposed)['tasks']})
+        timeline.append({**preview_effect(frame, inputs), 'removed_exceptions': removed})
     return {'preview_resolve': selected, 'timeline': timeline}
 
 
@@ -429,6 +455,10 @@ def main():
                        help='review dated tasks, forecast or completion evidence and delay bounds across the range')
     group.add_argument('--preview-resolve', type=int, nargs='+', action='extend', metavar='N',
                        help='forecast clearing all open exceptions on selected task numbers at each revision')
+    group.add_argument('--preview-staffing', type=int, action='append', metavar='WORKERS',
+                       help='forecast a shared worker count at each revision, optionally with --staff')
+    parser.add_argument('--staff', type=int, nargs=2, action='append', default=[], metavar=('ROLE', 'CAP'),
+                        help='set a numeric role limit for --preview-staffing, once per role')
     group.add_argument('--role', type=int, metavar='N',
                        help='trace scheduled load, peak staffing and unscheduled tasks for one numeric role')
     group.add_argument('--task', type=int, metavar='N',
@@ -438,7 +468,10 @@ def main():
     args = parser.parse_args()
     try:
         frames = read_review(args.file, args.sha256)
-        if args.compare is not None:
+        demand(not args.staff or args.preview_staffing is not None)
+        if args.preview_staffing is not None:
+            result = preview_staffing(frames, args.preview_staffing, args.staff)
+        elif args.compare is not None:
             left, right = args.compare
             demand(left in frames and right in frames)
             result = compare_frames(frames[left], frames[right])
