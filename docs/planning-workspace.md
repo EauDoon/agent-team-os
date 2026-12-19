@@ -24,9 +24,17 @@ The source plan and its SHA-256 are stored at import. Each subsequent invocation
 
 To decide whether to revise an estimate, try `python3 scripts/planner.py team.sqlite preview-effort build 3 --revision 1`. It forecasts the change without creating a scenario or recording a decision. The report gives the old and proposed finish waves, assignment changes, and deadline effects. Check both completeness flags when work is on hold. The existing `effort` command records the estimate if you choose it. Both commands reject a proposal that leaves the saved state unchanged. A different estimate can still be recorded even when it leaves the finish wave unchanged.
 
+To move a Maker outage from waves 2 through 4 to waves 4 through 5 and
+test two workers in the same forecast, run
+`preview-staffing --workers 2 --remove-outage Maker 2 4 --outage Maker 4 5`.
+Repeat either window option to test several changes. The preview removes
+exact recorded windows before adding new ones and rejects overlaps in
+the resulting calendar. Check `outages` for the proposed calendar.
+Record those decisions separately with `remove-outage` and `outage`.
+
 To try a staffing plan without creating a fork, run
 `preview-staffing --workers 2 --staff Analyst 1 --staff Maker 1 --revision 5`.
-Omit settings that should stay unchanged. Use each role at most once.
+Omit settings that should stay unchanged. Use each role at most once with `--staff`.
 Check `after_complete` and the deadline changes under `impact`. A role can
 still lack capacity during an outage. This forecasts the normal schedule
 and leaves all saved decisions intact. Use `workers` and `staff` separately
