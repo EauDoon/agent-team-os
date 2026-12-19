@@ -20,7 +20,7 @@ if __package__:
     from .effort_reconciliation import MAX_INCREMENTS, reconcile
     from .commitment_outcomes import commitment_outcomes, compare_outcomes
     from . import effort_cases, review_handoff
-    from .deadline_check import deadline_check, settled_target
+    from .deadline_check import deadline_check, deadline_staffing, settled_target
     from .deadline_extension import deadline_extension
     from .planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
                                  observe, open_holds, review_rechecks, review_transfer, short_text)
@@ -34,7 +34,7 @@ else:
     from commitment_outcomes import commitment_outcomes, compare_outcomes
     import effort_cases
     import review_handoff
-    from deadline_check import deadline_check, settled_target
+    from deadline_check import deadline_check, deadline_staffing, settled_target
     from deadline_extension import deadline_extension
     from planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
                                  observe, open_holds, review_rechecks, review_transfer, short_text)
@@ -810,6 +810,8 @@ def run(args):
             return append(db, name, revision + 1, args, state, detail, operation='deadline')
         if args.command == 'deadline-extension':
             return {'scenario': name, 'revision': revision, **deadline_extension(state, args.assignment, args.latest)}
+        if args.command == 'deadline-staffing':
+            return {'scenario': name, 'revision': revision, **deadline_staffing(state)}
         if args.command == 'deadline-check':
             return {'scenario': name, 'revision': revision, **deadline_check(state, args.role_slot)}
         if args.command in ('preview-effort', 'preview-observation', 'preview-amend',
@@ -844,13 +846,31 @@ def run(args):
                 if args.remove_outage or args.outage:
                     detail['outages'] = state['outages']
             elif args.command in ('preview-resolve', 'apply-resolve'):
-                keys = sorted(args.keys)
+                targets = getattr(args, 'for_task', None)
+                if targets:
+                    if args.keys or len(targets) != len(set(targets)):
+                        raise RecordError('select distinct tasks or explicit exception keys, not both')
+                    blocking = {}
+                    for target in targets:
+                        if target not in before['assignments']:
+                            raise RecordError('unknown assignment')
+                        blocking[target] = sorted(key for key, affected in before['exception_impact'].items()
+                                                  if target in affected)
+                        if not blocking[target]:
+                            raise RecordError('each selected task must have an open blocking exception')
+                    keys = sorted(set().union(*blocking.values()))
+                else:
+                    keys = sorted(args.keys)
+                if not keys:
+                    raise RecordError('select at least one exception key or held task')
                 if len(set(keys)) != len(keys):
                     raise RecordError('select each exception only once')
                 if any(key not in before['exception_impact'] for key in keys):
                     raise RecordError('exception is unknown or already resolved')
                 review = digest(encode(['resolve', name, revision, digest(original), keys]))
                 detail = {'selected': keys, 'review_sha256': review}
+                if targets:
+                    detail.update(blocking=blocking, owners={key: state['exceptions'][key]['owner'] for key in keys})
                 if args.command == 'apply-resolve':
                     if args.expect != revision or args.review_sha256 != review:
                         raise RecordError('resolution review does not match this scenario, revision and selection')
@@ -885,7 +905,9 @@ def run(args):
             if args.command == 'apply-staffing':
                 return {**receipt, 'from_revision': revision, 'review_sha256': review}
             if args.command == 'preview-resolve':
-                affected = set().union(*(before['exception_impact'][key] for key in args.keys))
+                affected = set().union(*(before['exception_impact'][key] for key in keys))
+                if targets:
+                    detail['status_after'] = {key: after['assignments'][key]['status'] for key in targets}
                 detail['remaining_holds'] = {
                     key: sorted(overlap) for key, tasks in after['exception_impact'].items()
                     if (overlap := affected.intersection(tasks))}
@@ -971,6 +993,7 @@ def parser():
         'review-date': 'check a pinned fork date against the destination scenario',
         'adopt-date': 'record one checked date from a direct fork on the guarded destination',
         'deadline-extension': 'find the least justified postponement of one deadline while protecting its peers',
+        'deadline-staffing': 'find the fewest allowed workers with a verified schedule for outstanding deadlines',
         'deadline-check': 'test deadline feasibility and a one-role-slot staffing counterfactual',
         'handoff-map': 'look up task and role aliases privately in the local workspace',
         'handoff': 'export portable forecast evidence for a pinned range of scenario revisions',
@@ -1037,6 +1060,7 @@ def parser():
     sub['deadline-extension'].add_argument('assignment')
     sub['deadline-extension'].add_argument('--latest', type=int, required=True, help='inclusive latest acceptable due wave')
     sub['deadline-extension'].add_argument('--revision', type=int, help='pin a saved scenario revision')
+    sub['deadline-staffing'].add_argument('--revision', type=int, help='pin a saved scenario revision')
     sub['deadline-check'].add_argument('--revision', type=int, help='pin a saved scenario revision')
     sub['deadline-check'].add_argument('--role-slot', help='increase this role cap by one within current staffing')
     sub['handoff-map'].add_argument('--revision', type=int, required=True)
@@ -1093,8 +1117,10 @@ def parser():
                                   metavar=('ROLE', 'FIRST', 'LAST'),
                                   help='repeat for multiple windows, removals applied first')
     sub['apply-resolve'].add_argument('--review-sha256', required=True, help='digest from preview-resolve')
-    for key in ('preview-resolve', 'apply-resolve'):
-        sub[key].add_argument('keys', nargs='+', help='distinct open exception keys')
+    sub['apply-resolve'].add_argument('keys', nargs='+', help='distinct open exception keys')
+    sub['preview-resolve'].add_argument('keys', nargs='*', help='distinct open exception keys')
+    sub['preview-resolve'].add_argument('--for-task', action='append', metavar='ID',
+                                        help='select all direct and inherited holds by task, repeat for more tasks')
     for key in ('preview-effort', 'preview-observation', 'preview-amend', 'preview-depend',
                 'preview-retract', 'preview-resolve', 'preview-staffing'):
         sub[key].add_argument('--revision', type=int, help='pin an existing scenario revision')
