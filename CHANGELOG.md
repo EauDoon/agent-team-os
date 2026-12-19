@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Replay whole planning archives in `review_handoff.py --archive` and trace slips and recoveries with `--deadline-changes`.
+
 - Review competing and matching edits against the original scenario with `review-fork`.
 - Save up to 256 consecutive revisions as independently replayable handoffs with `handoff --archive`.
 
