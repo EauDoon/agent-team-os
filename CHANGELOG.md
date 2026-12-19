@@ -13,6 +13,10 @@ identifies the package built from that revision.
 
 ### Added
 
+- Save every planning scenario, revision and effort case in a standalone workspace with `planner.py backup` while the original is open.
+
+- Record a reviewed set of hold resolutions together with `planner.py apply-resolve`. A failed write leaves all selected holds open.
+
 - Find the fewest workers forecast to finish by a target wave across handoff revisions with `review_handoff.py --finish-by`.
 
 - Preview clearing holds and restoring staffing together in one planning handoff to see which tasks resume and which deadlines slip.

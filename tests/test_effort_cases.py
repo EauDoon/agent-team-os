@@ -83,6 +83,17 @@ class EffortCases(unittest.TestCase):
         self.terminal('close', 5, ok=False)
         self.assertEqual(active, self.db.read_bytes())
 
+    def test_backup_keeps_case_journal_independent_of_later_decisions(self):
+        self.open()
+        opened = self.case('show', 'incident')
+        output = self.work / 'saved.sqlite'
+        receipt = self.call('backup', '--output', output)
+        self.assertEqual((receipt['workspace_format'], receipt['effort_cases']), (3, 1))
+        self.terminal('withdraw', 5)
+        self.db = output
+        self.assertEqual(self.case('show', 'incident'), opened)
+        self.terminal('withdraw', 5)
+
     def test_closed_cohort_excludes_new_claims_and_preserves_fixed_calendar(self):
         self.open()
         self.edit(5, 'remove-outage', 'Maker', 3, 3)

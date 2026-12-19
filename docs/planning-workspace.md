@@ -71,7 +71,21 @@ To see what would resume if several exceptions closed together, try
 Check `newly_scheduled` and `remaining_holds` for the affected work. A task
 can still lack staff or need approval after its last hold clears. The preview
 omits the selected exceptions from its forecast and records no resolution.
-Use `resolve` separately for each actual decision, checking the current revision.
+If the same operator and reason apply to every selected hold, copy the
+preview's `review_sha256` in place of `DIGEST` and use the reviewed revision.
+
+```sh
+python3 scripts/planner.py team.sqlite preview-resolve source input --revision 5
+python3 scripts/planner.py team.sqlite apply-resolve source input --expect 5 --review-sha256 DIGEST --actor planner --reason "Both inputs confirmed"
+```
+
+The review covers the scenario, revision, saved state and exact set of open
+keys. Order does not matter. A stale review, changed selection or failed
+write leaves the whole group untouched. Success records one ordinary
+`resolve` revision per key in sorted order, all in one transaction.
+The receipt gives the starting and final revisions. After an interruption,
+inspect `history` for the review digest before retrying. Use separate
+`resolve` commands when owners need different reasons or decision makers.
 
 Before changing prerequisites or retracting an accepted output, run
 `preview-depend build --on requirements --revision N` with your proposed prerequisites
@@ -105,7 +119,32 @@ Every edit requires `--actor NAME --reason TEXT --expect REVISION`. The expected
 | `history --revision N --limit COUNT` | Read decisions at or before a revision, including actor, reason, UTC time, changed inputs, removed acceptances and snapshot digest. |
 | `restore N` | Make the selected earlier snapshot the new head in the current scenario. Later historical events remain available. |
 
-The SQLite transaction records an edit and its history together. Initialization publishes a committed database through an exclusive local hard link. Database snapshots carry a SHA-256 for accidental corruption detection. A user with direct write access to the database can alter its contents and its hashes. Keep the file on local storage with transactional SQLite locking and hard-link support. For an offline backup, close all planner processes before copying the database. A lost database cannot be reconstructed from the original routing plan alone.
+The SQLite transaction records an edit and its history together. Initialization publishes a committed database through an exclusive local hard link. Database snapshots carry a SHA-256 for accidental corruption detection. A user with direct write access to the database can alter its contents and its hashes. Keep the file on local storage with transactional SQLite locking and hard-link support.
+
+### Back up a working plan
+
+Before a format upgrade or a major change, save a complete copy under a
+new name. Other operators can keep their workspaces open.
+
+```sh
+python3 scripts/planner.py team.sqlite backup --output saved.sqlite
+python3 scripts/planner.py saved.sqlite list
+python3 scripts/planner.py saved.sqlite show --revision 1
+```
+
+The backup includes every scenario, its history and the effort case journal
+at one committed point in time. It contains the original briefs and operator
+details. Keep it local. Use `handoff` for a portable forecast. The receipt
+lists the workspace format, scenario heads and number of cases.
+The planner checks the SQLite copy, revision sequence, snapshot checksums
+and case records before creating the destination. Choose a fresh filename
+in an existing directory without leftover SQLite companion files.
+
+To resume, run `backup` on the saved copy with a fresh working filename
+and point subsequent commands there. The original copy remains available.
+The workspace format stays the same. A backup cannot recover decisions
+made after its snapshot. If the workspace is busy, retry when the writer
+finishes. For a manual file copy, close all planner processes first.
 
 ## Migration and verification
 

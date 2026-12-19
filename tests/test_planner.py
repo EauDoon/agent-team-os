@@ -78,6 +78,45 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(result['forecast']['scheduled_finish'], 5)
         self.assertEqual(self.call('list')['scenarios'], [{'scenario': 'baseline', 'revision': 1}])
 
+    def test_backup_captures_all_committed_scenarios_while_writer_is_active(self):
+        output = self.root / 'saved #1.sqlite'
+        with closing(sqlite3.connect(self.db)) as reader, closing(sqlite3.connect(self.db)) as writer:
+            reader.execute('PRAGMA journal_mode=WAL')
+            reader.execute('BEGIN')
+            reader.execute('SELECT * FROM revisions').fetchall()
+            self.edit(1, 'effort', 'build', 3)
+            self.call('fork', 'trial', '--revision', 2, *self.actor)
+            expected = self.call('list')['scenarios']
+            history = self.call('history')
+            writer.execute('BEGIN IMMEDIATE')
+            writer.execute("UPDATE revisions SET reason='pending' WHERE revision=2")
+            saved = self.call('backup', '--output', output)
+            writer.rollback()
+        self.assertEqual(saved['workspace_format'], 1)
+        self.assertEqual(saved['scenarios'], expected)
+        self.assertEqual(self.call('list', db=output)['scenarios'], expected)
+        self.assertEqual(self.call('history', db=output), history)
+        self.call('staff', 'Maker', 0, '--expect', 1, *self.actor, db=output, scenario='trial')
+        self.assertEqual(self.call('show', scenario='trial')['revision'], 1)
+        self.assertFalse(self.call('show', db=output, scenario='trial')['forecast']['complete_forecast'])
+
+    def test_backup_refuses_existing_output_and_damaged_history(self):
+        self.edit(1, 'workers', 2)
+        self.call('backup', '--output', self.input, ok=False)
+        self.assertEqual(self.input.read_bytes(), self.source)
+        output = self.root / 'backup.sqlite'
+        journal = self.root / 'backup.sqlite-journal'
+        journal.write_bytes(b'previous')
+        self.call('backup', '--output', output, ok=False)
+        self.assertFalse(output.exists())
+        self.assertEqual(journal.read_bytes(), b'previous')
+        journal.unlink()
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE revisions SET digest='damaged' WHERE revision=1")
+        self.assertEqual(self.call('show')['revision'], 2)
+        self.call('backup', '--output', output, ok=False)
+        self.assertFalse(output.exists())
+
     def test_preview_joint_staffing_matches_a_fork_and_rejects_partial_proposals(self):
         self.edit(1, 'staff', 'Analyst', 0)
         self.edit(2, 'staff', 'Maker', 0)
@@ -359,6 +398,42 @@ class PlannerCLI(unittest.TestCase):
         actual = self.call('compare', 'baseline', '--revision', 5)
         self.assertEqual(both['impact']['assignments_changed'], actual['assignments_changed'])
         self.assertEqual(self.call('preview-resolve', 'source', 'input', '--revision', 5), both)
+
+    def test_reviewed_resolution_commits_all_or_none_and_replays(self):
+        self.edit(1, 'open', 'spec', 'source', '--owner', 'author')
+        self.edit(2, 'open', 'build', 'input', '--owner', 'maker')
+        self.edit(3, 'open', 'memo', 'other', '--owner', 'editor')
+        preview = self.call('preview-resolve', 'source', 'input')
+        pin = ('--review-sha256', preview['review_sha256'])
+        original = self.db.read_bytes()
+        for keys in (('source',), ('input', 'input'), ('input', 'other')):
+            self.edit(4, 'apply-resolve', *keys, *pin, ok=False)
+        self.edit(3, 'apply-resolve', 'input', 'source', *pin, ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("CREATE TRIGGER interrupted BEFORE INSERT ON revisions WHEN NEW.revision=6 "
+                       "BEGIN SELECT RAISE(ABORT, 'interrupted'); END")
+        self.edit(4, 'apply-resolve', 'input', 'source', *pin, ok=False)
+        self.assertEqual(self.call('show')['revision'], 4)
+        self.assertEqual(self.call('preview-resolve', 'input', 'source'), preview)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute('DROP TRIGGER interrupted')
+        result = self.edit(4, 'apply-resolve', 'input', 'source', *pin)
+        self.assertEqual((result['from_revision'], result['revision']), (4, 6))
+        events = self.call('history', '--limit', 2)['events']
+        self.assertEqual([e['detail']['key'] for e in events], ['source', 'input'])
+        self.assertTrue(all(e['operation'] == 'resolve' and e['detail']['review_sha256'] == pin[1]
+                            for e in events))
+        actual = self.call('show')['forecast']
+        self.assertEqual(actual['exception_impact'], {'other': ['memo']})
+        self.assertEqual(actual['exceptions']['source']['resolved_by'], 'operator')
+        self.assertEqual(actual['exceptions']['input']['resolution'], self.actor[-1])
+        self.assertEqual(actual['scheduled_finish'], preview['after_finish'])
+        wire = self.handoff(4, 6)
+        self.assertTrue(self.review(self.root / 'handoff.json', wire['sha256'])['ok'])
+        self.edit(6, 'apply-resolve', 'input', 'source', *pin, ok=False)
+        self.assertEqual(self.call('show')['revision'], 6)
 
     def test_lifting_a_hold_does_not_supply_missing_staff(self):
         self.edit(1, 'staff', 'Maker', 0)
