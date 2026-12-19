@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Find the fewest workers forecast to finish by a target wave across handoff revisions with `review_handoff.py --finish-by`.
+
 - Preview clearing holds and restoring staffing together in one planning handoff to see which tasks resume and which deadlines slip.
 
 - Find overlapping scheduling blockers and all affected tasks across a handoff with `review_handoff.py --blockers`.
