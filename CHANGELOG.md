@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Apply reviewed worker, role and outage changes together with `apply-staffing`. A failed write leaves the previous plan intact.
+
 - Review one role's peak staffing, scheduled effort and unscheduled tasks across a planning handoff with `review_handoff.py --role N`.
 
 - Preview role outages and replacement windows together with staffing changes before recording a new calendar.
