@@ -985,6 +985,39 @@ class PlannerCLI(unittest.TestCase):
             self.review(path, receipt['sha256'], '--role', alias, ok=False)
         self.assertEqual(path.read_bytes(), raw)
 
+    def test_detached_blockers_include_hidden_causes_and_unique_downstream_tasks(self):
+        self.edit(1, 'open', 'spec', 'pending', '--owner', 'author')
+        self.edit(2, 'staff', 'Maker', 0)
+        self.edit(3, 'resolve', 'pending')
+        self.edit(4, 'staff', 'Maker', 2)
+        self.edit(5, 'accept', 'spec')
+        self.observe(6, 2, [{'id': 'build', 'spent': 1, 'remaining': 1},
+                            {'id': 'design', 'spent': 1, 'remaining': 0}])
+        self.edit(7, 'depend', 'build', '--on', 'memo', '--on', 'spec')
+        self.edit(8, 'staff', 'Maker', 0)
+        self.edit(9, 'accept', 'design')
+        receipt = self.handoff(1, 10)
+        expected = []
+        for revision in range(1, 11):
+            forecast = self.call('show', '--revision', revision)['forecast']['assignments']
+            expected.append([i for i, (_, task) in enumerate(sorted(forecast.items()), 1)
+                             if task['status'] not in ('scheduled', 'accepted')])
+        self.db.unlink()
+        path = self.root / 'handoff.json'
+        raw = path.read_bytes()
+        rows = self.review(path, receipt['sha256'], '--blockers')['timeline']
+        self.assertEqual([row['blocked_tasks'] for row in rows], expected)
+        self.assertEqual(rows[0]['sources'], [])
+        # The source at task 5 reaches review through two paths. Both Makers also lack staff.
+        self.assertEqual(rows[2]['sources'], [
+            {'task': 1, 'role': 2, 'causes': ['unstaffed'], 'affected_tasks': [1, 4]},
+            {'task': 2, 'role': 2, 'causes': ['unstaffed'], 'affected_tasks': [2, 4]},
+            {'task': 5, 'role': 1, 'causes': ['held'], 'affected_tasks': [1, 2, 4, 5]}])
+        self.assertEqual([item['causes'] for item in rows[8]['sources']],
+                         [['needs_recheck', 'unstaffed'], ['awaiting_acceptance']])
+        self.assertEqual([item['task'] for item in rows[9]['sources']], [1])
+        self.assertEqual(path.read_bytes(), raw)
+
     def test_detached_staffing_preview_matches_planner_and_preserves_holds(self):
         self.edit(1, 'workers', 2)
         self.edit(2, 'deadline', 'review', 3)

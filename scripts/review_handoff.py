@@ -348,6 +348,33 @@ def task_row(frame, alias):
             'hold_sources': sorted(key for key in seen if tasks[key - 1]['open_exceptions'])}
 
 
+def blocker_row(frame):
+    """Expose overlapping causes even when the forecast shows just one status."""
+    inputs = frame['inputs']
+    tasks = dict(enumerate(inputs['tasks'], 1))
+    sources, blocked = [], set()
+    for number, task in tasks.items():
+        if task['accepted']:
+            continue
+        causes = []
+        if task['open_exceptions']:
+            causes.append('held')
+        observed = task['observed']
+        if observed and observed['needs_recheck']:
+            causes.append('needs_recheck')
+        elif observed and observed['remaining'] == 0:
+            causes.append('awaiting_acceptance')
+        if 'awaiting_acceptance' not in causes and inputs['roles'][task['role'] - 1]['cap'] == 0:
+            causes.append('unstaffed')
+        if causes:
+            affected = downstream(tasks, {number})
+            blocked.update(affected)
+            sources.append({'task': number, 'role': task['role'], 'causes': causes,
+                            'affected_tasks': sorted(affected)})
+    return {'revision': frame['revision'], 'decision': frame['decision'],
+            'sources': sources, 'blocked_tasks': sorted(blocked)}
+
+
 def preview_effect(frame, inputs):
     before = frame['forecast']
     # Original frames passed format-specific checks. Transfers can leave vacant roles.
@@ -451,6 +478,8 @@ def main():
     parser.add_argument('file', type=Path)
     parser.add_argument('--sha256', required=True, help='expected exact file digest from the operator')
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--blockers', action='store_true',
+                       help='trace all scheduling blockers to their sources and dependent tasks')
     group.add_argument('--deadlines', action='store_true',
                        help='review dated tasks, forecast or completion evidence and delay bounds across the range')
     group.add_argument('--preview-resolve', type=int, nargs='+', action='extend', metavar='N',
@@ -481,6 +510,8 @@ def main():
             result = {'role': args.role, 'timeline': [role_row(frame, args.role) for frame in frames.values()]}
         elif args.task is not None:
             result = {'task': args.task, 'timeline': [task_row(frame, args.task) for frame in frames.values()]}
+        elif args.blockers:
+            result = {'timeline': [blocker_row(frame) for frame in frames.values()]}
         elif args.deadlines:
             result = {'timeline': [{'revision': rev, 'decision': frame['decision'],
                                     'deadlines': deadline_rows(frame)} for rev, frame in frames.items()]}
