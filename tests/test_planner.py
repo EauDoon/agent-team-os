@@ -106,6 +106,29 @@ class PlannerCLI(unittest.TestCase):
         self.edit(4, 'workers', 3)
         self.assertEqual(self.call(*proposal), preview)
 
+    def test_preview_reschedules_outages_before_recomputing_staffing(self):
+        self.edit(1, 'deadline', 'review', 3)
+        self.edit(2, 'outage', 'Maker', 2, 4)
+        original = self.db.read_bytes()
+        cmd = ('preview-staffing', '--revision', 3, '--workers', 2)
+        new = ('--outage', 'Maker', 4, 5)
+        old = ('--remove-outage', 'Maker', 2, 4)
+        for bad in (new, old + old, ('--outage', 'Maker', 6, 'later'),
+                    old + ('--outage', 'Unknown', 1, 2), old + new + ('--outage', 'Maker', 5, 6)):
+            self.call(*cmd, *bad, ok=False)
+        self.call('preview-staffing', *old, '--outage', 'Maker', 2, 4, ok=False)
+        preview = self.call(*cmd, *new, *old)
+        self.assertEqual(preview['outages'], {'Maker': [[4, 5]]})
+        self.assertEqual(preview['after_finish'], 3)
+        self.assertEqual(preview['impact']['no_longer_late'], ['review'])
+        self.assertEqual(self.db.read_bytes(), original)
+        self.call('fork', 'trial', '--revision', 3, *self.actor)
+        self.edit(1, 'workers', 2, scenario='trial')
+        self.edit(2, 'remove-outage', 'Maker', 2, 4, scenario='trial')
+        self.edit(3, 'outage', 'Maker', 4, 5, scenario='trial')
+        comparison = self.call('compare', 'trial')
+        self.assertEqual(preview['impact'], {key: comparison[key] for key in preview['impact']})
+
     def test_preview_effort_replays_a_saved_revision_without_writing(self):
         self.edit(1, 'workers', 3)
         self.edit(2, 'deadline', 'review', 3)
