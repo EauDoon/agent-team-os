@@ -106,6 +106,38 @@ class PlannerCLI(unittest.TestCase):
         self.edit(4, 'workers', 3)
         self.assertEqual(self.call(*proposal), preview)
 
+    def test_apply_staffing_commits_exact_review_or_no_partial_revisions(self):
+        self.edit(1, 'outage', 'Maker', 2, 4)
+        self.edit(2, 'staff', 'Maker', 1)
+        options = ('--workers', 2, '--staff', 'Maker', 1, '--staff', 'Analyst', 2,
+                   '--outage', 'Maker', 4, 5, '--remove-outage', 'Maker', 2, 4)
+        preview = self.call('preview-staffing', *options, '--revision', 3)
+        pin = ('--review-sha256', preview['review_sha256'])
+        original = self.db.read_bytes()
+        self.edit(3, 'apply-staffing', *pin, *options, '--staff', 'Reviewer', 1, ok=False)
+        self.edit(2, 'apply-staffing', *pin, *options, ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+
+        # Simulate a failed last write after the worker, role and removal rows.
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("CREATE TRIGGER interrupted BEFORE INSERT ON revisions WHEN NEW.operation='outage' "
+                       "BEGIN SELECT RAISE(ABORT, 'interrupted'); END")
+        self.edit(3, 'apply-staffing', *pin, *options, ok=False)
+        self.assertEqual(self.call('show')['revision'], 3)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute('DROP TRIGGER interrupted')
+        receipt = self.edit(3, 'apply-staffing', *pin, *options)
+        self.assertEqual((receipt['from_revision'], receipt['revision']), (3, 7))
+        events = self.call('history', '--limit', 4)['events']
+        self.assertEqual([event['operation'] for event in events], ['outage', 'remove-outage', 'staff', 'workers'])
+        self.assertTrue(all(event['detail']['review_sha256'] == pin[1] for event in events))
+        comparison = self.call('compare', 'baseline', '--revision', 3, '--other-revision', 7)
+        self.assertEqual(preview['impact'], {key: comparison[key] for key in preview['impact']})
+        wire = self.handoff(3, 7)
+        self.assertTrue(self.review(self.root / 'handoff.json', wire['sha256'])['ok'])
+        self.edit(3, 'apply-staffing', *pin, *options, ok=False)
+        self.assertEqual(self.call('show')['revision'], 7)
+
     def test_preview_reschedules_outages_before_recomputing_staffing(self):
         self.edit(1, 'deadline', 'review', 3)
         self.edit(2, 'outage', 'Maker', 2, 4)
