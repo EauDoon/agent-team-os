@@ -2,6 +2,7 @@
 """Replay a pinned, bounded planning evidence file without a database."""
 
 import argparse
+from collections import Counter
 from copy import deepcopy
 from functools import lru_cache
 import hashlib
@@ -347,6 +348,29 @@ def task_row(frame, alias):
             'hold_sources': sorted(key for key in seen if tasks[key - 1]['open_exceptions'])}
 
 
+def role_row(frame, alias):
+    """Count forecast work only, using this frame's role assignments."""
+    inputs = frame['inputs']
+    integer(alias, 1, len(inputs['roles']))
+    calendar = inputs['roles'][alias - 1]
+    load = Counter()
+    tasks, unscheduled = [], []
+    for number, (task, row) in enumerate(zip(inputs['tasks'], frame['forecast']['tasks']), 1):
+        if task['role'] != alias:
+            continue
+        tasks.append({'task': number, 'status': row['status'], 'remaining_effort': row['remaining_effort']})
+        if not row['segments'] and row['remaining_effort'] != 0:
+            unscheduled.append(number)
+        # At most 64 scheduled waves per task. Never expand the intervening outages.
+        for first, last in row['segments']:
+            load.update(range(first, last + 1))
+    peak = max(load.values(), default=0)
+    return {'revision': frame['revision'], 'decision': frame['decision'],
+            'workers': inputs['workers'], 'through_wave': inputs['through_wave'], **calendar,
+            'tasks': tasks, 'unscheduled_tasks': unscheduled, 'scheduled_worker_waves': sum(load.values()),
+            'peak_workers': peak, 'peak_wave': min((wave for wave in load if load[wave] == peak), default=None)}
+
+
 def deadline_rows(frame):
     """Join numeric task aliases to the verified forecast for this revision."""
     rows = []
@@ -372,6 +396,8 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--deadlines', action='store_true',
                        help='review dated tasks, forecast or completion evidence and delay bounds across the range')
+    group.add_argument('--role', type=int, metavar='N',
+                       help='trace scheduled load, peak staffing and unscheduled tasks for one numeric role')
     group.add_argument('--task', type=int, metavar='N',
                        help='trace a numeric task and the sources of its holds across every revision')
     group.add_argument('--revision', type=int)
@@ -383,6 +409,8 @@ def main():
             left, right = args.compare
             demand(left in frames and right in frames)
             result = compare_frames(frames[left], frames[right])
+        elif args.role is not None:
+            result = {'role': args.role, 'timeline': [role_row(frame, args.role) for frame in frames.values()]}
         elif args.task is not None:
             result = {'task': args.task, 'timeline': [task_row(frame, args.task) for frame in frames.values()]}
         elif args.deadlines:

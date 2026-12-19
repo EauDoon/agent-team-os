@@ -930,6 +930,29 @@ class PlannerCLI(unittest.TestCase):
         self.assertEqual(result.returncode, 0 if ok else 1, (result.stdout, result.stderr))
         return json.loads(result.stdout)
 
+    def test_detached_role_load_counts_concurrent_work_and_omits_outage_gaps(self):
+        self.edit(1, 'workers', 3)
+        self.edit(2, 'effort', 'build', 2)
+        self.edit(3, 'outage', 'Maker', 3, 4)
+        self.edit(4, 'staff', 'Maker', 1)
+        self.edit(5, 'staff', 'Maker', 0)
+        receipt = self.handoff(4, 6)
+        path = self.root / 'handoff.json'
+        self.db.unlink()
+        raw = path.read_bytes()
+        result = self.review(path, receipt['sha256'], '--role', 2)
+        rows = result['timeline']
+        # Build runs at 2 and 5. Design runs at 2, then at 6 when the cap drops.
+        self.assertEqual([row['scheduled_worker_waves'] for row in rows], [3, 3, 0])
+        self.assertEqual([row['cap'] for row in rows], [None, 1, 0])
+        self.assertEqual([row['peak_workers'] for row in rows], [2, 1, 0])
+        self.assertEqual([row['peak_wave'] for row in rows], [2, 2, None])
+        self.assertEqual([row['unscheduled_tasks'] for row in rows], [[], [], [1, 2]])
+        self.assertEqual([task['remaining_effort'] for task in rows[-1]['tasks']], [2, 1])
+        for alias in (0, 4):
+            self.review(path, receipt['sha256'], '--role', alias, ok=False)
+        self.assertEqual(path.read_bytes(), raw)
+
     def test_detached_task_trace_finds_overlapping_holds_hidden_by_an_endpoint_comparison(self):
         self.edit(1, 'open', 'memo', 'unrelated', '--owner', 'writer')
         self.edit(2, 'open', 'spec', 'first', '--owner', 'author')
