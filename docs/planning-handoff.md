@@ -112,6 +112,18 @@ The `changes` list includes effects on other tasks competing for workers.
 An empty `still_held` list can coincide with an incomplete forecast if a
 role has no staff. Check `after_complete` before relying on `after_finish`.
 
+When a hold and a staffing shortage overlap, test both changes together.
+For example, clear task 5 and allow two workers in role 2 with two workers
+available overall.
+
+```sh
+python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256 --preview-resolve 5 --preview-staffing 2 --staff 2 2
+```
+
+Each revision compares the recorded forecast directly with the combined
+proposal. Check `after_complete` and `newly_late` together. Restoring the
+schedule can reveal a missed deadline that neither change alone could show.
+
 ## Find every scheduling blocker
 
 Use `python3 scripts/review_handoff.py review.json --sha256 EXPECTED_SHA256 --blockers`
