@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Preview role outages and replacement windows together with staffing changes before recording a new calendar.
+
 - Review one task and trace direct or inherited holds across a planning handoff with `review_handoff.py --task N`.
 
 - Test the combined schedule and deadline effects of staffing several roles and changing the worker count with `preview-staffing`.

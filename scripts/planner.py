@@ -683,7 +683,17 @@ def run(args):
                     except ValueError:
                         raise RecordError('role capacity must be an integer') from None
                     change(state, argparse.Namespace(command='staff', role=role, count=slots))
+                # Remove old windows first so a replacement can overlap its predecessor.
+                for operation, windows in (('remove-outage', args.remove_outage), ('outage', args.outage)):
+                    for role, first, last in windows:
+                        try:
+                            start, end = int(first), int(last)
+                        except ValueError:
+                            raise RecordError('outage waves must be integers') from None
+                        change(state, argparse.Namespace(command=operation, role=role, first=start, last=end))
                 detail = {'workers': state['workers'], 'role_caps': state['role_caps']}
+                if args.remove_outage or args.outage:
+                    detail['outages'] = state['outages']
             elif args.command == 'preview-resolve':
                 if len(set(args.keys)) != len(args.keys):
                     raise RecordError('select each exception only once')
@@ -804,7 +814,7 @@ def parser():
         'review-rechecks': 'find stale observations ready for a new report and the holds or approvals still needed',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
-        'preview-staffing': 'forecast a worker count and multiple role capacities together',
+        'preview-staffing': 'forecast staffing and role outage changes together',
         'preview-resolve': 'forecast the result of lifting one or more open exceptions together',
         'preview-depend': 'preview approvals and work affected by replacing direct prerequisites',
         'preview-retract': 'preview approvals and work affected by retracting one output',
@@ -896,6 +906,10 @@ def parser():
     sub['preview-staffing'].add_argument('--workers', type=int, action='append', default=[], metavar='COUNT')
     sub['preview-staffing'].add_argument('--staff', nargs=2, action='append', default=[],
                                          metavar=('ROLE', 'COUNT'), help='repeat for distinct roles')
+    for option in ('--remove-outage', '--outage'):
+        sub['preview-staffing'].add_argument(option, nargs=3, action='append', default=[],
+                                             metavar=('ROLE', 'FIRST', 'LAST'),
+                                             help='repeat for multiple windows, removals applied first')
     sub['preview-resolve'].add_argument('keys', nargs='+', help='distinct open exception keys')
     for key in ('preview-effort', 'preview-observation', 'preview-amend', 'preview-depend',
                 'preview-retract', 'preview-resolve', 'preview-staffing'):
