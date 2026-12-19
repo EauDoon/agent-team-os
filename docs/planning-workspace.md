@@ -38,6 +38,23 @@ forecasts, including their own observations and dependencies. It does
 not establish that assumptions are equivalent or that a different schedule
 could never work. Select up to 64 distinct scenario and revision pairs.
 
+## Review changes since a fork
+
+Compare two pinned revisions against the verified point where the alternative
+branched off. For the opening example, run
+`python3 scripts/planner.py team.sqlite review-fork delayed --source-revision 2 --revision 3`.
+The Maker outage appears under `source_only`. If the baseline later records
+a different Maker outage, compare that new revision to see the conflict.
+
+The report separates one-sided edits, identical edits on both sides and
+conflicting values for the same input. Missing settings appear as `null`.
+It compares worker counts, role caps and outage lists, task roles, prerequisites,
+estimates, deadlines, approvals, observation records, the calendar cutoff and
+exception records. Each role's list of outages counts as a single setting.
+The report describes net changes. It does not apply edits, check combined
+feasibility or include the separate effort case journal. Exception and
+observation details may be private. Keep this report in the local workspace.
+
 ## Capacity assumptions
 
 To revise several estimates at once, start from the imported plan and
