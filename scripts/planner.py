@@ -51,7 +51,7 @@ SCHEMA = """CREATE TABLE revisions (
     scenario TEXT NOT NULL, revision INTEGER NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL,
     operation TEXT NOT NULL, detail TEXT NOT NULL, recorded TEXT NOT NULL, digest TEXT NOT NULL,
     snapshot TEXT NOT NULL, PRIMARY KEY (scenario, revision))"""
-MUTATIONS = ('apply-staffing', 'effort', 'workers', 'staff', 'outage', 'deadline', 'accept', 'retract',
+MUTATIONS = ('apply-resolve', 'apply-staffing', 'effort', 'workers', 'staff', 'outage', 'deadline', 'accept', 'retract',
              'depend', 'open', 'resolve', 'restore', 'remove-outage', 'clear-deadline',
              'observe', 'amend')
 
@@ -112,6 +112,48 @@ def transaction(path, write):
             raise RecordError('unrecognized planning workspace format')
         yield db
         db.commit()
+
+
+def backup_workspace(source, output):
+    """Capture one committed snapshot, then check the standalone copy before publication."""
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        stage = Path(tmp) / 'backup.sqlite'
+        with transaction(source, False) as db, closing(sqlite3.connect(stage)) as copy:
+            db.backup(copy)
+            # Even a WAL source must restore from just the one published file.
+            if copy.execute('PRAGMA journal_mode=DELETE').fetchone()[0] != 'delete':
+                raise RecordError('could not prepare a standalone backup')
+
+        with transaction(stage, False) as copy:
+            if copy.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+                raise RecordError('backup failed SQLite verification')
+            version = copy.execute('PRAGMA user_version').fetchone()[0]
+            heads = {}
+            for row in copy.execute('SELECT scenario, revision, snapshot, digest FROM revisions '
+                                    'ORDER BY scenario, revision'):
+                name = scenario_name(row['scenario'])
+                if row['revision'] != heads.get(name, 0) + 1:
+                    raise RecordError('missing revision in backup history')
+                if digest(row['snapshot']) != row['digest']:
+                    raise RecordError('stored snapshot checksum mismatch')
+                heads[name] = row['revision']
+            if not heads:
+                raise RecordError('no scenarios to back up')
+            if version >= effort_cases.FORMAT:
+                for row in copy.execute('SELECT DISTINCT scenario FROM effort_case_events'):
+                    if row['scenario'] not in heads:
+                        raise RecordError('case journal references a missing scenario')
+            cases = sum(len(effort_cases.cases(copy, name)) for name in heads)
+
+        # Leftover recovery files at a reused name could change the copy on first open.
+        if any(Path(str(output) + suffix).exists() for suffix in ('-wal', '-shm', '-journal')):
+            raise RecordError('backup target has SQLite companion files, choose a new name')
+        try:
+            os.link(stage, output)
+        except FileExistsError:
+            raise RecordError('backup target already exists') from None
+    return {'workspace_format': version, 'effort_cases': cases,
+            'scenarios': [{'scenario': name, 'revision': head} for name, head in heads.items()]}
 
 
 def load(db, name, revision=None):
@@ -591,6 +633,8 @@ def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
         return initialize(args)
+    if args.command == 'backup':
+        return backup_workspace(args.database, args.output)
     case_write = args.command == 'effort-case' and args.case_action in ('open', 'close', 'withdraw')
     writes_revision = args.command in (*MUTATIONS, 'fork', 'adopt-date', 'transfer-role', 'accept-batch', 'recall-signoff')
     with transaction(args.database, case_write or writes_revision) as db:
@@ -684,7 +728,8 @@ def run(args):
         if args.command == 'deadline-check':
             return {'scenario': name, 'revision': revision, **deadline_check(state, args.role_slot)}
         if args.command in ('preview-effort', 'preview-observation', 'preview-amend',
-                            'preview-depend', 'preview-retract', 'preview-resolve', 'preview-staffing', 'apply-staffing'):
+                            'preview-depend', 'preview-retract', 'preview-resolve', 'apply-resolve',
+                            'preview-staffing', 'apply-staffing'):
             before = forecast(state)
             original = encode(state)
             if args.command in ('preview-observation', 'preview-amend'):
@@ -713,16 +758,29 @@ def run(args):
                 detail = {'workers': state['workers'], 'role_caps': state['role_caps'], 'review_sha256': review}
                 if args.remove_outage or args.outage:
                     detail['outages'] = state['outages']
-            elif args.command == 'preview-resolve':
-                if len(set(args.keys)) != len(args.keys):
+            elif args.command in ('preview-resolve', 'apply-resolve'):
+                keys = sorted(args.keys)
+                if len(set(keys)) != len(keys):
                     raise RecordError('select each exception only once')
+                if any(key not in before['exception_impact'] for key in keys):
+                    raise RecordError('exception is unknown or already resolved')
+                review = digest(encode(['resolve', name, revision, digest(original), keys]))
+                detail = {'selected': keys, 'review_sha256': review}
+                if args.command == 'apply-resolve':
+                    if args.expect != revision or args.review_sha256 != review:
+                        raise RecordError('resolution review does not match this scenario, revision and selection')
+                    # One transaction, with ordinary resolve events for history and portable replay.
+                    for current, key in enumerate(keys, revision + 1):
+                        change(state, argparse.Namespace(command='resolve', key=key,
+                                                        actor=args.actor, reason=args.reason))
+                        receipt = append(db, name, current, args, state,
+                                         {'key': key, 'acceptance_removed': [], 'review_sha256': review},
+                                         operation='resolve')
+                    return {**receipt, **detail, 'from_revision': revision}
                 # Omit the selected holds in memory. Do not invent a resolution or an actor.
                 state = json.loads(original)
-                for key in args.keys:
-                    if key not in before['exception_impact']:
-                        raise RecordError('exception is unknown or already resolved')
+                for key in keys:
                     del state['exceptions'][key]
-                detail = {'selected': sorted(args.keys)}
             elif args.command in ('preview-depend', 'preview-retract'):
                 # Observations are changed in place when dependencies are invalidated.
                 state = json.loads(original)
@@ -832,11 +890,13 @@ def parser():
         'handoff-map': 'look up task and role aliases privately in the local workspace',
         'handoff': 'export portable forecast evidence for a pinned range of scenario revisions',
         'init': 'import a validated routing plan into a new workspace',
+        'backup': 'save all scenarios, history and effort cases in a new standalone workspace',
         'review-rechecks': 'find stale observations ready for a new report and the holds or approvals still needed',
         'list': 'list scenarios and current revisions', 'show': 'forecast a saved revision',
         'history': 'inspect operator decisions, most recent first',
         'apply-staffing': 'record a reviewed staffing proposal in one transaction',
         'preview-staffing': 'forecast staffing and role outage changes together',
+        'apply-resolve': 'record a reviewed group of exception resolutions in one transaction',
         'preview-resolve': 'forecast the result of lifting one or more open exceptions together',
         'preview-depend': 'preview approvals and work affected by replacing direct prerequisites',
         'preview-retract': 'preview approvals and work affected by retracting one output',
@@ -896,6 +956,7 @@ def parser():
     sub['handoff'].add_argument('--revision', type=int, required=True, help='inclusive final revision')
     sub['handoff'].add_argument('--output', type=Path, required=True, help='new local evidence file')
     sub['init'].add_argument('plan', type=Path)
+    sub['backup'].add_argument('--output', type=Path, required=True, help='new local database file')
     sub['observe'].add_argument('--expect-source-sha256', help='require the exact source digest from preview-observation')
     sub['amend'].add_argument('--expect-source-sha256', help='require the exact source digest from preview-amend')
     for key in ('observe', 'amend', 'preview-observation', 'preview-amend'):
@@ -934,7 +995,9 @@ def parser():
             sub[key].add_argument(option, nargs=3, action='append', default=[],
                                   metavar=('ROLE', 'FIRST', 'LAST'),
                                   help='repeat for multiple windows, removals applied first')
-    sub['preview-resolve'].add_argument('keys', nargs='+', help='distinct open exception keys')
+    sub['apply-resolve'].add_argument('--review-sha256', required=True, help='digest from preview-resolve')
+    for key in ('preview-resolve', 'apply-resolve'):
+        sub[key].add_argument('keys', nargs='+', help='distinct open exception keys')
     for key in ('preview-effort', 'preview-observation', 'preview-amend', 'preview-depend',
                 'preview-retract', 'preview-resolve', 'preview-staffing'):
         sub[key].add_argument('--revision', type=int, help='pin an existing scenario revision')
