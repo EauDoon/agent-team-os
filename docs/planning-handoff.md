@@ -40,10 +40,21 @@ creates ordinary JSON handoffs of at most 16 frames and 1 MiB each. It also
 checks transitions at part boundaries. A missing or invalid revision prevents
 publication of the entire ZIP. An existing destination is never replaced.
 
-Keep the returned receipt separately. Check the ZIP against its top-level
-`sha256`. Extract the files and follow the ordered `parts` list, using each
-member's own `sha256` with the reviewer below. The reviewer takes one JSON
-file at a time. Comparisons within it require both revisions in that file.
+Keep the returned receipt separately. Pass the ZIP and its top-level
+`sha256` directly to the reviewer. Every part and boundary is checked before
+the reviewer reports any result. You can also use an individual JSON file
+with its own digest from the receipt.
+
+```sh
+python3 scripts/review_handoff.py review.zip --archive --sha256 EXPECTED_SHA256 --compare 16 17
+python3 scripts/review_handoff.py review.zip --archive --sha256 EXPECTED_SHA256 --deadline-changes
+```
+
+Use `--deadline-changes` on either format to find slips and recoveries
+between consecutive revisions. The first frame sets the starting state.
+Each subsequent change shows the decision, task and both deadline rows.
+A null side means that the task had no deadline on that side. Changes in
+the evidence basis and delay bounds also appear.
 
 ## Verify and replay
 

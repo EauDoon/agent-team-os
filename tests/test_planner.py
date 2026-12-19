@@ -1147,6 +1147,31 @@ class PlannerCLI(unittest.TestCase):
                        (json.dumps({'from_scenario': 'baseline', 'from_revision': 3}),))
         self.call(*args, '--revision', 5, ok=False)
 
+    def test_recipient_compares_across_parts_and_follows_deadline_transitions(self):
+        for rev in range(1, 16):
+            self.edit(rev, 'deadline', 'build', rev)
+        self.edit(16, 'deadline', 'build', 1)
+        self.edit(17, 'clear-deadline', 'build')
+        archive = self.root / 'received.zip'
+        receipt = self.call('handoff', '--archive', '--from-revision', 1, '--revision', 18, '--output', archive)
+        args = (archive, receipt['sha256'], '--archive')
+        compare = self.review(*args, '--compare', 16, 17)
+        single = self.handoff(16, 18)
+        path = self.root / 'handoff.json'
+        self.assertEqual(compare['tasks'], self.review(path, single['sha256'], '--compare', 16, 17)['tasks'])
+        changes = self.review(*args, '--deadline-changes')['changes']
+        self.assertEqual(changes[-2]['after']['assessment'], 'late')
+        self.assertIsNone(changes[-1]['after'])
+        self.assertEqual(self.review(path, single['sha256'], '--deadline-changes')['changes'], changes[-2:])
+        self.review(archive, '0' * 64, '--archive', ok=False)
+        gap = self.root / 'gap.zip'
+        self.handoff(18, 18, 'last.json')
+        with zipfile.ZipFile(archive) as source, zipfile.ZipFile(gap, 'x') as target:
+            first = source.namelist()[0]
+            target.writestr(first, source.read(first))
+            target.writestr('handoff-18-18.json', (self.root / 'last.json').read_bytes())
+        self.review(gap, hashlib.sha256(gap.read_bytes()).hexdigest(), '--archive', '--revision', 1, ok=False)
+
     def test_archive_is_complete_replayable_and_exclusive(self):
         for rev in range(1, 18):
             self.edit(rev, 'deadline', 'build', rev)
