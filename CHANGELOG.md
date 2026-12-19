@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Review one role's peak staffing, scheduled effort and unscheduled tasks across a planning handoff with `review_handoff.py --role N`.
+
 - Preview role outages and replacement windows together with staffing changes before recording a new calendar.
 
 - Review one task and trace direct or inherited holds across a planning handoff with `review_handoff.py --task N`.

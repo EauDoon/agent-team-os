@@ -181,6 +181,10 @@ class TransferCLI(unittest.TestCase):
         diff = read(current, digest, '--compare', 5, 6)
         self.assertEqual([r['inputs']['role'] for r in diff['tasks'] if 'role' in r['inputs']],
                          [dict(before=3, after=1)])
+        role = read(current, digest, '--role', 3)['timeline']
+        self.assertEqual([len(row['tasks']) for row in role], [1, 0, 1])
+        self.assertEqual(role[1]['scheduled_worker_waves'], 0)
+        self.assertEqual(role[0]['scheduled_worker_waves'], role[2]['scheduled_worker_waves'])
         middle = document['frames'][1]['inputs']['roles']
         self.assertEqual(middle[2], dict(cap=None, outages=[]))
         middle[1]['cap'] = 7
