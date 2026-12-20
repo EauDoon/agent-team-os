@@ -137,6 +137,27 @@ Role pools share the total worker limit. A zero-slot role makes its unfinished a
 
 `scheduled_finish` covers the schedulable portion. Read `complete_forecast`, `unforecastable_deadlines` and assignment status alongside it. In a workspace without work observations, accepted outputs are treated as complete before wave one and their actual completion time is unknown. [Observed work](observed-work.md) adds a scenario clock, measured effort and optional confirmed completion dates. With a partial forecast, a shorter finish can mean that more work is on hold.
 
+## Compare handoffs and exception owners
+
+Read one saved revision without editing the workspace.
+
+```sh
+python3 scripts/planner.py team.sqlite transfer-options build --revision 5
+python3 scripts/planner.py team.sqlite owner-impact --revision 5
+```
+
+`transfer-options` compares each other roster role with the current assignment finish.
+A ready role shows the proposed finish, lateness and changes to other deadlines.
+Check `complete_forecast` before comparing scheduled finishes. A blocked role
+shows its reason and a null finish. Use `review-transfer` for the full changes
+to a specific destination.
+
+`owner-impact` models clearing all open keys for one owner at a time.
+`newly_scheduled` lists work that could then resume and `remaining_holds`
+shows overlapping keys. `joint_tasks` lists tasks that need multiple owners
+to clear direct or inherited holds. Staffing or approval can still prevent
+a start. Use `preview-resolve` for a specific set of keys before acting.
+
 ## Changes, exceptions and recovery
 
 To find the owners of every exception holding a task, run
