@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Find the smallest groups of due dates to renegotiate or the least common shift while protecting named deadlines.
+
 - Recheck open effort cases against each original staffing calendar and flag shortages that return after resolution.
 
 - Discover pending approvals and derive a collective review for a downstream assignment.

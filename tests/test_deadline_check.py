@@ -274,6 +274,37 @@ class DeadlineTests(unittest.TestCase):
                             self.assertLessEqual(len(simultaneous), state['workers'])
                             self.assertLessEqual(simultaneous.count(role), caps.get(role, state['workers']))
 
+    def competing_dates(self):
+        self.call('init', ROOT / 'examples/deadline-extension-plan.json', *self.actor)
+        for task in ('approval', 'build', 'criteria', 'review'):
+            self.edit('deadline', task, 3 if task == 'review' else 1)
+
+    def test_joint_dates_all_tied_relief_options_keep_prerequisites(self):
+        self.competing_dates()
+        saved = self.db.read_bytes()
+        result = self.call('deadline-relief', '--protect', 'review')
+        self.assertTrue(result['options_complete'])
+        self.assertEqual(result['minimum_dates'], 2)
+        self.assertEqual([tuple(x['relax']) for x in result['options']],
+                         list(itertools.combinations(('approval', 'build', 'criteria'), 2)))
+        for row in result['options']:
+            times = row['witness']['segments']
+            self.assertLess(times['criteria'][-1][1], times['review'][0][0])
+        self.call('deadline-relief', '--protect', 'review', '--protect', 'review', ok=False)
+        self.assertEqual(self.db.read_bytes(), saved)
+
+    def test_joint_dates_common_shift_respects_protected_review_and_holds(self):
+        self.competing_dates()
+        args = ('deadline-shift', '--max-waves', 4)
+        protected = (*args, '--protect', 'review')
+        self.assertEqual(self.call(*args)['minimum_waves'], 2)
+        self.assertEqual(self.call(*protected)['minimum_waves'], 3)
+        self.edit('open', 'criteria', 'pause', '--owner', 'ops')
+        self.assertEqual(self.call(*protected)['status'], 'unknown')
+        self.assertEqual(self.call('deadline-relief', '--protect', 'review')['status'], 'unknown')
+        self.assertEqual(self.call(*protected, '--revision', 5)['minimum_waves'], 3)
+        self.call('deadline-shift', '--max-waves', 13, ok=False)
+
     def test_minimum_extension_protects_peers_and_refutes_greedy_date(self):
         tasks = [('A', 'Maker', []), ('B', 'Maker', []), ('P', 'Maker', []), ('C', 'Maker', ['P'])]
         self.start(tasks)
