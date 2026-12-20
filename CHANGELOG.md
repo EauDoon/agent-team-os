@@ -13,6 +13,9 @@ identifies the package built from that revision.
 
 ### Added
 
+- Compare the timing and availability of all incoming roles with `transfer-options`.
+- Preview recoveries by exception owner and identify shared holds with `owner-impact`.
+
 - Search for tolerable effort increases and for role outage dates that preserve deadlines and the selected finish target.
 
 - Replay whole planning archives in `review_handoff.py --archive` and trace slips and recoveries with `--deadline-changes`.

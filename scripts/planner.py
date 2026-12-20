@@ -24,7 +24,7 @@ if __package__:
     from .deadline_check import deadline_check, deadline_staffing, settled_target
     from .deadline_extension import deadline_extension
     from .planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
-                                 observe, open_holds, review_rechecks, review_transfer, short_text)
+                                 observe, open_holds, planning_roles, review_rechecks, review_transfer, short_text)
     from .version import add_version_flag
     from .workflows import RecordError
 else:
@@ -38,7 +38,7 @@ else:
     from deadline_check import deadline_check, deadline_staffing, settled_target
     from deadline_extension import deadline_extension
     from planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
-                                 observe, open_holds, review_rechecks, review_transfer, short_text)
+                                 observe, open_holds, planning_roles, review_rechecks, review_transfer, short_text)
     from version import add_version_flag
     from workflows import RecordError
 
@@ -833,6 +833,53 @@ def shortlist(db, args, revision, state):
             'candidates': rows, 'qualified': qualified}
 
 
+def transfer_options(state, assignment):
+    current = forecast(state)
+    if assignment not in current['assignments']:
+        raise RecordError('unknown assignment')
+    row = current['assignments'][assignment]
+    options = []
+    for role in sorted(planning_roles(state)):
+        if role == row['role']:
+            continue
+        review, candidate = review_transfer(state, assignment, role)
+        option = {'incoming_role': role, 'status': review['status'], 'finish': None}
+        if candidate is not None:
+            change_set = review['forecast_change']
+            after = change_set['assignments_changed'][assignment]['after']
+            option.update(finish=after['finish'], late_by=after['late_by'],
+                          complete_forecast=change_set['complete_after'],
+                          scheduled_finish=current['scheduled_finish'] + change_set['scheduled_finish_delta'],
+                          newly_late=change_set['newly_late'], no_longer_late=change_set['no_longer_late'])
+        options.append(option)
+    return {'assignment': assignment, 'outgoing_role': row['role'], 'current_finish': row['finish'],
+            'deadline': row['deadline'], 'options': options}
+
+
+def resolution_impact(before, after, keys):
+    affected = set().union(*(before['exception_impact'][key] for key in keys))
+    remaining = {key: sorted(overlap) for key, tasks in after['exception_impact'].items()
+                 if (overlap := affected.intersection(tasks))}
+    scheduled = sorted(key for key in affected if after['assignments'][key]['status'] == 'scheduled')
+    return {'remaining_holds': remaining, 'newly_scheduled': scheduled}
+
+
+def owner_impact(state):
+    before = forecast(state)
+    groups, tasks = {}, {}
+    for key, affected in before['exception_impact'].items():
+        owner = state['exceptions'][key]['owner']
+        groups.setdefault(owner, set()).add(key)
+        for task in affected:
+            tasks.setdefault(task, set()).add(owner)
+    owners = []
+    for owner, keys in sorted(groups.items()):
+        remaining = {k: v for k, v in state['exceptions'].items() if k not in keys}
+        after = forecast({**state, 'exceptions': remaining})
+        owners.append({'owner': owner, 'selected': sorted(keys), **resolution_impact(before, after, keys)})
+    return {'owners': owners, 'joint_tasks': {k: sorted(v) for k, v in tasks.items() if len(v) > 1}}
+
+
 def run(args):
     scenario_name(args.scenario)
     if args.command == 'init':
@@ -852,6 +899,10 @@ def run(args):
         if args.command == 'effort-reconciliation':
             return effort_study(db, name, args.revision, args.calendar_revision)
         revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command == 'transfer-options':
+            return {'scenario': name, 'revision': revision, **transfer_options(state, args.assignment)}
+        if args.command == 'owner-impact':
+            return {'scenario': name, 'revision': revision, **owner_impact(state)}
         if args.command in ('preview-estimates', 'apply-estimates'):
             return estimates(db, args, name, revision, state)
         if args.command in ('effort-room', 'outage-starts'):
@@ -1032,14 +1083,9 @@ def run(args):
             if args.command == 'apply-staffing':
                 return {**receipt, 'from_revision': revision, 'review_sha256': review}
             if args.command == 'preview-resolve':
-                affected = set().union(*(before['exception_impact'][key] for key in keys))
+                detail.update(resolution_impact(before, after, keys))
                 if targets:
                     detail['status_after'] = {key: after['assignments'][key]['status'] for key in targets}
-                detail['remaining_holds'] = {
-                    key: sorted(overlap) for key, tasks in after['exception_impact'].items()
-                    if (overlap := affected.intersection(tasks))}
-                detail['newly_scheduled'] = sorted(
-                    key for key in affected if after['assignments'][key]['status'] == 'scheduled')
             if args.command in ('preview-depend', 'preview-retract'):
                 detail['new_rechecks'] = sorted(set(after['unestimated_assignments']) -
                                                  set(before['unestimated_assignments']))
@@ -1112,6 +1158,8 @@ def parser():
         'recall-signoff': 'withdraw an effective collective signoff and its dependent approvals',
         'review-acceptance': 'review a cohort of observed outputs and their dependency gates',
         'accept-batch': 'sign off every reviewed output in a single decision',
+        'transfer-options': 'compare all incoming roles for one unfinished assignment',
+        'owner-impact': 'preview lifting each owner group separately and identify shared blockers',
         'review-transfer': 'review moving an unfinished assignment to another roster role',
         'transfer-role': 'move remaining work after its latest observed checkpoint',
         'effort-case': 'open, review and resolve a collective effort discrepancy',
@@ -1171,6 +1219,9 @@ def parser():
         sub[key].add_argument('assignments', nargs='+', help='2 to 64 distinct output assignment IDs')
     sub['review-acceptance'].add_argument('--revision', type=int, required=True, help='pinned planning revision')
     sub['accept-batch'].add_argument('--review-sha256', required=True, help='digest of the ready cohort review')
+    sub['transfer-options'].add_argument('assignment')
+    for key in ('owner-impact', 'transfer-options'):
+        sub[key].add_argument('--revision', type=int, required=True, help='pinned planning revision')
     for key in ('review-transfer', 'transfer-role'):
         sub[key].add_argument('assignment')
         sub[key].add_argument('--to', required=True, help='incoming roster role')
