@@ -210,6 +210,36 @@ class InspectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inspect_evidence(ledger, **options)
 
+    def test_selected_claims_need_recorded_support_and_unflagged_references(self):
+        ledger = json.loads((ROOT / 'templates/evidence-ledger.json').read_text(encoding='utf-8'))
+        ledger['claims'].append(dict(ledger['claims'][0], id='site', status='supported', source_ids=['brief-a']))
+        ledger['sources'][1]['inspected_on'] = '01-08-2026'
+        options = {'as_of': '10-09-2026', 'max_age_days': 1, 'required_claims': ['site', 'support-hours']}
+        report = inspect_evidence(ledger, **options)
+        self.assertEqual([row['ready'] for row in report['required_claims']], [True, False])
+        self.assertEqual(report['required_claims'][1]['review_sources'], ['brief-b'])
+        changed = inspect_evidence(ledger, ['brief-a'], **options)
+        self.assertEqual(changed['required_claims'][0]['review_sources'], ['brief-a'])
+        self.assertFalse(changed['required_claims'][0]['ready'])
+        for bad in (['missing'], ['site', 'site']):
+            with self.assertRaises(ValueError):
+                inspect_evidence(ledger, required_claims=bad)
+
+    def test_support_transitions_distinguish_removals_downgrades_and_gains(self):
+        before = json.loads((ROOT / 'templates/evidence-ledger.json').read_text(encoding='utf-8'))
+        support = dict(before['claims'][0], status='supported', source_ids=['brief-a'])
+        before['claims'].extend(dict(support, id=key) for key in ['lost', 'downgraded'])
+        after = copy.deepcopy(before)
+        after['claims'] = [dict(support, id='added'), support, dict(support, id='downgraded',
+                                                                    status='unsupported', source_ids=[])]
+        result = compare_evidence(before, after, include_support=True)
+        changes = result.pop('support_changes')
+        self.assertEqual(result, compare_evidence(before, after))
+        self.assertEqual([row['id'] for row in changes['gained']], ['added', 'support-hours'])
+        self.assertEqual(changes['downgraded'][0]['after'], 'unsupported')
+        self.assertEqual(changes['removed'], [{'id': 'lost', 'before': 'supported', 'after': None,
+                                               'next_step': None}])
+
     def test_evidence_comparison_tracks_revisions_and_claim_edits(self):
         before = json.loads((ROOT / 'templates/evidence-ledger.json').read_text())
         after = copy.deepcopy(before)
