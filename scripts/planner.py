@@ -247,15 +247,8 @@ def handoff(db, args):
             'parts': parts, 'sha256': checksum}
 
 
-def review_acceptance(state, name, revision, selected):
-    """Review output evidence and dependency readiness at one immutable snapshot."""
-    cohort = sorted(selected)
-    if not 2 <= len(cohort) <= 64 or len(set(cohort)) != len(cohort):
-        raise RecordError('select 2 to 64 distinct assignments for a collective signoff')
-    tasks = {task['id']: task for task in state['plan']['assignments']}
-    if not set(cohort) <= tasks.keys():
-        raise RecordError('unknown assignment in collective signoff')
-
+def acceptance_items(state, tasks, cohort):
+    """Use the same evidence and blocker checks for discovery and signoff."""
     accepted = set(state['accepted'])
     holds = sorted(open_holds(state))
     before = inspect_plan(state['plan'], sorted(accepted), blocked=holds)
@@ -284,6 +277,51 @@ def review_acceptance(state, name, revision, selected):
                       'observation_sha256': digest(encode(observation)) if observation else None,
                       'unaccepted_prerequisites': missing, 'blockers': blockers}
 
+    return items, accepted, holds, before
+
+
+def acceptance_queue(state):
+    tasks = assignments_by_id(state)
+    completed = sorted(k for k, row in state.get('observations', {}).items()
+                       if not row['remaining'] and k not in state['accepted'])
+    items, accepted, holds, before = acceptance_items(state, tasks, completed)
+    blocked = {key: item['blockers'] for key, item in items.items() if item['blockers']}
+    eligible = [key for key in completed if key not in blocked]
+    releases = {}
+    for key in eligible:
+        after = inspect_plan(state['plan'], sorted(accepted | {key}), blocked=holds)
+        releases[key] = sorted(set(after['ready']) - set(before['ready']))
+    return {'eligible': eligible, 'blocked': blocked, 'releases': releases}
+
+
+def signoff_for(state, name, revision, target):
+    tasks = assignments_by_id(state)
+    if target not in tasks or target in state['accepted']:
+        raise RecordError('select a known unaccepted downstream task')
+    required = sorted(set(tasks[target]['depends_on']) - set(state['accepted']))
+    review = None
+    if len(required) >= 2:
+        review = review_acceptance(state, name, revision, required)
+        status = review['status']
+    elif required:
+        items, _, _, _ = acceptance_items(state, tasks, required)
+        status = 'blocked' if items[required[0]]['blockers'] else 'single'
+    else:
+        status = 'no_pending_prerequisites'
+    return {'target': target, 'required': required, 'status': status, 'review': review,
+            'target_released': bool(review and target in review['newly_dependency_ready'])}
+
+
+def review_acceptance(state, name, revision, selected):
+    """Review output evidence and dependency readiness at one immutable snapshot."""
+    cohort = sorted(selected)
+    if not 2 <= len(cohort) <= 64 or len(set(cohort)) != len(cohort):
+        raise RecordError('select 2 to 64 distinct assignments for a collective signoff')
+    tasks = {task['id']: task for task in state['plan']['assignments']}
+    if not set(cohort) <= tasks.keys():
+        raise RecordError('unknown assignment in collective signoff')
+
+    items, accepted, holds, before = acceptance_items(state, tasks, cohort)
     ready = all(not item['blockers'] for item in items.values())
     released = []
     if ready:
@@ -966,6 +1004,10 @@ def run(args):
         revision, state = load(db, name, getattr(args, 'revision', None))
         if args.command in ('capacity-calendar', 'fit-work'):
             return capacity_calendar(args, revision, state)
+        if args.command == 'acceptance-queue':
+            return {'scenario': name, 'revision': revision, **acceptance_queue(state)}
+        if args.command == 'signoff-for':
+            return {'scenario': name, 'revision': revision, **signoff_for(state, name, revision, args.assignment)}
         if args.command == 'target-timing':
             return {'scenario': name, 'revision': revision, **target_timing(state, args.assignment, args.finish_by)}
         if args.command == 'transfer-options':
@@ -1225,6 +1267,8 @@ def parser():
     names = {
         'review-recall': 'inspect selective recall of a pinned collective signoff',
         'recall-signoff': 'withdraw an effective collective signoff and its dependent approvals',
+        'acceptance-queue': 'discover completed outputs and individual approval effects',
+        'signoff-for': 'derive a review from a downstream assignment',
         'review-acceptance': 'review a cohort of observed outputs and their dependency gates',
         'accept-batch': 'sign off every reviewed output in a single decision',
         'capacity-calendar': 'inspect scheduled and unused worker slots by role and future interval',
@@ -1291,6 +1335,7 @@ def parser():
         sub[key].add_argument('assignments', nargs='+', help='2 to 64 distinct output assignment IDs')
     sub['review-acceptance'].add_argument('--revision', type=int, required=True, help='pinned planning revision')
     sub['accept-batch'].add_argument('--review-sha256', required=True, help='digest of the ready cohort review')
+    sub['signoff-for'].add_argument('assignment')
     sub['target-timing'].add_argument('assignment')
     sub['target-timing'].add_argument('--finish-by', type=int, required=True)
     sub['transfer-options'].add_argument('assignment')
@@ -1299,7 +1344,7 @@ def parser():
         sub[key].add_argument('--last', type=int, required=True, help='last usable wave, inclusive')
     sub['fit-work'].add_argument('--need', nargs=2, action='append', required=True, metavar=('ROLE', 'COUNT'))
     sub['fit-work'].add_argument('--duration', type=int, required=True, help='consecutive waves needed')
-    for key in ('owner-impact', 'target-timing', 'transfer-options', 'capacity-calendar', 'fit-work'):
+    for key in ('acceptance-queue', 'signoff-for', 'owner-impact', 'target-timing', 'transfer-options', 'capacity-calendar', 'fit-work'):
         sub[key].add_argument('--revision', type=int, required=True, help='pinned planning revision')
     for key in ('review-transfer', 'transfer-role'):
         sub[key].add_argument('assignment')
