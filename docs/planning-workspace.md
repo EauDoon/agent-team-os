@@ -18,6 +18,29 @@ python3 scripts/planner.py team.sqlite compare delayed
 
 The baseline places requirements in wave 1, build in waves 2–4 and review in wave 5. The alternative pauses build after wave 2, resumes in waves 5–6 and moves review to wave 7. Both miss the declared review deadline. The report gives their individual finish waves and lateness, the changed assumption and the two-wave delivery difference.
 
+## Plan a target backwards
+
+```sh
+python3 scripts/planner.py team.sqlite target-timing review --revision 3 --finish-by 6
+python3 scripts/planner.py team.sqlite --scenario delayed target-timing review --revision 2 --finish-by 6
+```
+
+Both plans have a dependency-only earliest finish of wave 5. To meet wave 6,
+requirements must start by wave 2, build by wave 3 and review by wave 6.
+The outage adds two waves to the forecast. The scheduled margin falls from
+one spare wave to a one-wave shortfall. This read-only question leaves the
+recorded deadline in place.
+
+Windows use remaining effort after the observation cutoff and omit accepted
+work. They assume unlimited staffing and immediate handoffs. A shared
+prerequisite must satisfy its earliest successor. Negative slack means the
+requested timing is already impossible. `critical` includes every assignment
+on a longest unfinished path, including ties. `forecast_delay` compares the
+scheduler with that lower bound. Staffing, ordering and outages can all
+contribute. Check `blockers` before relying on the schedule. Unresolved
+work leaves scheduled timing unknown. A stale estimate or pending acceptance
+also leaves the dependency windows empty.
+
 The source plan and its SHA-256 are stored at import. Each subsequent invocation reopens the workspace independently. `--scenario NAME` selects a scenario before the command. The initial name is `baseline`. Use `list` to find every head. `show --revision N` replays a historical forecast and exposes the saved plan, accepted outputs and assumptions. Read commands return one consistent snapshot even while another process records a change.
 
 ## Choose among saved alternatives
