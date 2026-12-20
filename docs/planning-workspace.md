@@ -294,6 +294,31 @@ The workspace format stays the same. A backup cannot recover decisions
 made after its snapshot. If the workspace is busy, retry when the writer
 finishes. For a manual file copy, close all planner processes first.
 
+## Review earlier dates in a portable handoff
+
+Use the digest supplied by the exporting operator. Add `--archive` for a ZIP.
+Both views verify the complete input before producing results.
+
+```sh
+python3 scripts/review_handoff.py handoff.json --sha256 "$DIGEST" --commitments-at 3
+python3 scripts/review_handoff.py handoff.json --sha256 "$DIGEST" --deadline-edits
+```
+
+Choose a revision in the handoff with at least one dated task. The first
+view follows that fixed group of numeric task aliases from the chosen
+revision forward. Signed variance is finish minus original due wave.
+Positive values mean a miss. The range stays visible when the exact
+completion is unknown. Later dates can change or disappear without
+changing the original comparison. A forecast is a projection. Acceptance
+alone supplies no completion time.
+
+The second view lists adjacent date edits only. It applies both dates
+to the same later evidence. For example, finishing at 5 misses a date of
+3 but meets an extension to 5. A missing date has no verdict. This view
+does not reschedule work or infer who changed a date. The handoff omits
+private history, so a numeric alias cannot prove work continuity across a
+restore. Use the original workspace to review lineage.
+
 ## Migration and verification
 
 Existing routing plans retain `agent-team-plan/v0.1`. Import each selected plan once with `init`. A transient capacity inspection has no saved acceptance state. Record any confirmed acceptances dependency-first and re-enter staffing assumptions. Existing inspection, authoring and wire-validation commands continue to read their original formats. The planning database has its own format revision independent of the package and wire versions.
