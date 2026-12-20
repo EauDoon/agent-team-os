@@ -833,6 +833,71 @@ def shortlist(db, args, revision, state):
             'candidates': rows, 'qualified': qualified}
 
 
+def capacity_calendar(args, revision, state):
+    """Intersect existing work and outage intervals with a future window."""
+    first, last = args.first, args.last
+    workers = state['workers']
+    if not state.get('through_wave', 0) < first <= last <= 2**53 - 1:
+        raise RecordError('select an inclusive range of future waves')
+    total = workers * (last - first + 1)
+    if total > 2**53 - 1:
+        raise RecordError('choose a smaller range for exact worker-wave totals')
+    prediction = forecast(state)
+    roles = sorted(planning_roles(state))
+    assignments = prediction['assignments']
+    edges = {first, last + 1}
+    for windows in [row['segments'] for row in assignments.values()] + list(state['outages'].values()):
+        for start, end in windows:
+            if start <= last and end >= first:
+                edges.update((max(first, start), min(last, end) + 1))
+    intervals, scheduled = [], 0
+    boundaries = sorted(edges)
+    for start, stop in zip(boundaries, boundaries[1:]):
+        active = [key for key, row in assignments.items()
+                  if any(a <= start <= b for a, b in row['segments'])]
+        unavailable = [role for role in roles if any(a <= start <= b for a, b in state['outages'].get(role, []))]
+        free = workers - len(active)
+        available = {}
+        for role in roles:
+            used = sum(assignments[key]['role'] == role for key in active)
+            cap = state['role_caps'].get(role, workers)
+            available[role] = 0 if role in unavailable else min(free, cap - used)
+        scheduled += len(active) * (stop - start)
+        intervals.append({'first': start, 'last': stop - 1, 'active': sorted(active),
+                          'outages': unavailable, 'workers_free': free, 'role_free': available})
+    result = {'scenario': args.scenario, 'revision': revision, 'first': first, 'last': last,
+              'complete_forecast': prediction['complete_forecast']}
+    if args.command == 'capacity-calendar':
+        return {**result, 'intervals': intervals, 'workers': workers, 'scheduled_worker_waves': scheduled,
+                'free_worker_waves': total - scheduled}
+    return {**result, **fit_work(args, roles, intervals, prediction['complete_forecast'])}
+
+
+def fit_work(args, roles, intervals, complete):
+    """Return inclusive start ranges for fixed simultaneous roles without shifting work."""
+    if not 1 <= args.duration <= 2**53 - 1:
+        raise RecordError('duration must be a positive number of waves within calendar limits')
+    demand = {}
+    for role, count in args.need:
+        if role not in roles or role in demand or not re.fullmatch(r'[1-9][0-9]?', count) or int(count) > 64:
+            raise RecordError('request each known role once with a count from 1 to 64')
+        demand[role] = int(count)
+    result = {'duration': args.duration, 'need': demand}
+    if not complete:
+        return {**result, 'status': 'incomplete_forecast', 'start_ranges': None}
+    runs = []
+    for row in intervals:
+        if (sum(demand.values()) > row['workers_free'] or
+                any(count > row['role_free'][role] for role, count in demand.items())):
+            continue
+        if runs and runs[-1][1] + 1 == row['first']:
+            runs[-1][1] = row['last']
+        else:
+            runs.append([row['first'], row['last']])
+    starts = [[a, b - args.duration + 1] for a, b in runs if b - a + 1 >= args.duration]
+    return {**result, 'status': 'fits' if starts else 'no_fit', 'start_ranges': starts}
+
+
 def transfer_options(state, assignment):
     current = forecast(state)
     if assignment not in current['assignments']:
@@ -899,6 +964,8 @@ def run(args):
         if args.command == 'effort-reconciliation':
             return effort_study(db, name, args.revision, args.calendar_revision)
         revision, state = load(db, name, getattr(args, 'revision', None))
+        if args.command in ('capacity-calendar', 'fit-work'):
+            return capacity_calendar(args, revision, state)
         if args.command == 'transfer-options':
             return {'scenario': name, 'revision': revision, **transfer_options(state, args.assignment)}
         if args.command == 'owner-impact':
@@ -1158,6 +1225,8 @@ def parser():
         'recall-signoff': 'withdraw an effective collective signoff and its dependent approvals',
         'review-acceptance': 'review a cohort of observed outputs and their dependency gates',
         'accept-batch': 'sign off every reviewed output in a single decision',
+        'capacity-calendar': 'inspect scheduled and unused worker slots by role and future interval',
+        'fit-work': 'find uninterrupted openings for simultaneous role needs without displacing work',
         'transfer-options': 'compare all incoming roles for one unfinished assignment',
         'owner-impact': 'preview lifting each owner group separately and identify shared blockers',
         'review-transfer': 'review moving an unfinished assignment to another roster role',
@@ -1220,7 +1289,12 @@ def parser():
     sub['review-acceptance'].add_argument('--revision', type=int, required=True, help='pinned planning revision')
     sub['accept-batch'].add_argument('--review-sha256', required=True, help='digest of the ready cohort review')
     sub['transfer-options'].add_argument('assignment')
-    for key in ('owner-impact', 'transfer-options'):
+    for key in ('capacity-calendar', 'fit-work'):
+        sub[key].add_argument('--first', type=int, required=True, help='first future wave')
+        sub[key].add_argument('--last', type=int, required=True, help='last usable wave, inclusive')
+    sub['fit-work'].add_argument('--need', nargs=2, action='append', required=True, metavar=('ROLE', 'COUNT'))
+    sub['fit-work'].add_argument('--duration', type=int, required=True, help='consecutive waves needed')
+    for key in ('owner-impact', 'transfer-options', 'capacity-calendar', 'fit-work'):
         sub[key].add_argument('--revision', type=int, required=True, help='pinned planning revision')
     for key in ('review-transfer', 'transfer-role'):
         sub[key].add_argument('assignment')

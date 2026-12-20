@@ -13,6 +13,9 @@ identifies the package built from that revision.
 
 ### Added
 
+- Inspect spare workers and role limits in a future interval with `capacity-calendar`.
+- Find continuous openings for simultaneous role requirements with `fit-work`.
+
 - Compare the timing and availability of all incoming roles with `transfer-options`.
 - Preview recoveries by exception owner and identify shared holds with `owner-impact`.
 

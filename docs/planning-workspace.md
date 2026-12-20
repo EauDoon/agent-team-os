@@ -137,6 +137,28 @@ Role pools share the total worker limit. A zero-slot role makes its unfinished a
 
 `scheduled_finish` covers the schedulable portion. Read `complete_forecast`, `unforecastable_deadlines` and assignment status alongside it. In a workspace without work observations, accepted outputs are treated as complete before wave one and their actual completion time is unknown. [Observed work](observed-work.md) adds a scenario clock, measured effort and optional confirmed completion dates. With a partial forecast, a shorter finish can mean that more work is on hold.
 
+## Find capacity without moving existing work
+
+Inspect an inclusive future window at a saved revision.
+
+```sh
+python3 scripts/planner.py team.sqlite capacity-calendar --revision 6 --first 1 --last 10
+python3 scripts/planner.py team.sqlite fit-work --revision 6 --first 1 --last 10 --duration 2 --need Analyst 1 --need Maker 1
+```
+
+The calendar groups waves between changes in assignments or outages. It
+lists active assignments, roles on outage, free workers and slots available
+to each role. All roles draw on the same workers. Adding their available
+counts can overstate spare capacity. Worker-wave totals cover the specified
+window. With an incomplete forecast they account only for scheduled work.
+
+The second command finds continuous openings for all requested roles at
+once. A start range of `[4, 6]` permits starts at 4, 5 or 6. The work must
+finish within the window. Use each role once with a count of 1 to 64.
+`no_fit` means the request cannot fit around this schedule. An incomplete
+forecast returns `incomplete_forecast` and no start ranges. Both commands
+are read-only. Neither reserves slots or shifts existing assignments.
+
 ## Compare handoffs and exception owners
 
 Read one saved revision without editing the workspace.
