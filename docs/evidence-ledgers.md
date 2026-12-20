@@ -8,6 +8,29 @@ contradiction, not verified vendor data.
 python3 scripts/check.py evidence templates/evidence-ledger.json --json
 ```
 
+To check the claims a decision depends on, run
+
+```sh
+python3 scripts/inspect_records.py evidence templates/evidence-ledger.json --require-claim support-hours
+```
+
+The supplied briefs conflict, so this example exits 1. Repeat `--require-claim ID`
+for each distinct claim. A claim needs recorded support and no references flagged by
+`--changed-source ID` or by the optional `--as-of DD-MM-YYYY --max-age-days N` check.
+See `required_claims` for the status, flagged sources and next step. An unrelated
+stale source matters only if you also request the whole-ledger `--require-current` check.
+
+To compare revisions by claim ID, run
+
+```sh
+python3 scripts/inspect_records.py compare-evidence before.json after.json --fail-on-support-loss
+```
+
+The `support_changes` report separates removed supported claims, downgraded
+claims and gains. A loss exits 1 even when another claim gains support.
+A wording or source edit alone can still call for review in `recheck_claims`.
+These decisions use the recorded statuses. They cannot verify the underlying sources.
+
 Give every inspected source an ID, locator, revision, and inspection date. A
 locator should identify the relevant section or record, not merely a homepage.
 Record the revision actually inspected. Retain evidence privately where needed;

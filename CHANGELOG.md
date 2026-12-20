@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Check support for named claims and flag lost support between evidence ledgers.
+
 - Inspect spare workers and role limits in a future interval with `capacity-calendar`.
 - Find continuous openings for simultaneous role requirements with `fit-work`.
 
