@@ -93,8 +93,68 @@ def append(db, args, head, status, **fields):
     return {'event': event}
 
 
+def review(key, entry, study, as_of):
+    opening = entry['opening']
+    evidence, calendar = opening['evidence_revision'], opening['calendar_revision']
+    original = study(evidence, calendar, None)
+    if original['status'] != 'shortfall' or proof(original) != opening['proof']:
+        # Historical openings used the earliest stated finish even when a
+        # later amendment corrected it. Reproduce that exact receipt only for
+        # the opening check. Current reviews always use the corrected bounds.
+        original = study(evidence, calendar, None, legacy_bounds=True)
+        if original['status'] != 'shortfall' or proof(original) != opening['proof']:
+            raise RecordError('original discrepancy no longer matches the opening evidence')
+    opened_rows = {checkpoint(row): row for row in original['increments']}
+    result = study(as_of, calendar, evidence, opened_rows)
+    if result['status'] != 'scope_limit' and result['cohort_sha256'] != opening['proof']['cohort_sha256']:
+        raise RecordError('original checkpoint cohort differs from opening evidence')
+    changes = adjustments(opened_rows, result) if result['status'] != 'scope_limit' else None
+    eligible = result['status'] in ('fits', 'no_reported_effort')
+    return {'key': key, 'case_status': entry['status'], 'evidence_revision': evidence,
+            'as_of': as_of, 'calendar_revision': calendar, 'eligible_evidence': eligible,
+            'adjustments': changes, 'study': result}
+
+
+def follow_up(db, args, head, study):
+    """Apply one evidence revision to current journal decisions, without combining cohorts."""
+    as_of = head if args.as_of is None else args.as_of
+    if not 1 <= as_of <= head:
+        raise RecordError('choose an evidence revision between 1 and the current planning revision')
+    resolved = args.case_action == 'recurrences'
+    fits, short = ('still_fits', 'returned') if resolved else ('eligible', 'shortfall')
+    counts = {fits: 0, short: 0, 'inconclusive': 0}
+    rows = []
+    for key, entry in cases(db, args.scenario).items():
+        if entry['status'] != ('resolved' if resolved else 'open'):
+            continue
+        opening = entry['opening']
+        if opening['plan_revision'] > as_of or (resolved and entry['ending']['plan_revision'] >= as_of):
+            continue
+        checked = review(key, entry, study, as_of)
+        result = checked['study']
+        if checked['eligible_evidence']:
+            decision = fits
+        elif result['status'] == 'shortfall':
+            decision = short
+        else:
+            decision = 'inconclusive'
+        counts[decision] += 1
+        values = proof(result) if decision != 'inconclusive' else {}
+        rows.append({'key': key, 'owner': opening['owner'], 'case_status': entry['status'],
+                     'evidence_revision': checked['evidence_revision'],
+                     'calendar_revision': checked['calendar_revision'],
+                     'opened_revision': opening['plan_revision'],
+                     'resolved_revision': entry['ending']['plan_revision'] if resolved else None,
+                     'decision': decision, 'status': result['status'],
+                     'required': values.get('required'), 'maximum_placeable': values.get('maximum_placeable'),
+                     'shortfall': values.get('shortfall')})
+    return {'scenario': args.scenario, 'as_of': as_of, 'head': head, 'counts': counts, 'cases': rows}
+
+
 def run(db, args, head, study):
     action = args.case_action
+    if action in ('triage', 'recurrences'):
+        return follow_up(db, args, head, study)
     if action == 'list':
         rows = cases(db, args.scenario)
         return {'scenario': args.scenario, 'cases': [
@@ -131,28 +191,13 @@ def run(db, args, head, study):
         raise RecordError('case already has a terminal decision')
     if action == 'withdraw':
         return append(db, args, head, 'withdrawn')
-    opening = entry['opening']
-    evidence, calendar = opening['evidence_revision'], opening['calendar_revision']
-    original = study(evidence, calendar, None)
-    if original['status'] != 'shortfall' or proof(original) != opening['proof']:
-        # Historical openings used the earliest stated finish even when a
-        # later amendment corrected it. Reproduce that exact receipt only for
-        # the opening check. Current reviews always use the corrected bounds.
-        original = study(evidence, calendar, None, legacy_bounds=True)
-        if original['status'] != 'shortfall' or proof(original) != opening['proof']:
-            raise RecordError('original discrepancy no longer matches the opening evidence')
     as_of = getattr(args, 'as_of', None)
-    as_of = head if as_of is None else as_of
-    opened_rows = {checkpoint(row): row for row in original['increments']}
-    result = study(as_of, calendar, evidence, opened_rows)
-    if result['status'] != 'scope_limit' and result['cohort_sha256'] != opening['proof']['cohort_sha256']:
-        raise RecordError('original checkpoint cohort differs from opening evidence')
-    changes = adjustments(opened_rows, result) if result['status'] != 'scope_limit' else None
-    eligible = result['status'] in ('fits', 'no_reported_effort')
+    checked = review(key, entry, study, head if as_of is None else as_of)
     if action == 'review':
-        return {'key': key, 'case_status': entry['status'], 'evidence_revision': evidence,
-                'as_of': as_of, 'calendar_revision': calendar, 'eligible_evidence': eligible,
-                'adjustments': changes, 'study': result}
+        return checked
+    result, changes = checked['study'], checked['adjustments']
+    eligible = checked['eligible_evidence']
+    evidence, calendar = checked['evidence_revision'], checked['calendar_revision']
     if not eligible:
         raise RecordError('closure requires a reconciled original cohort under the opening calendar')
     disposition = 'corrected_to_zero' if result['status'] == 'no_reported_effort' else 'verified_fit'
@@ -164,6 +209,10 @@ def arguments(parser):
     sub = parser.add_subparsers(dest='case_action', required=True)
     listing = sub.add_parser('list', help='list scenario cases, open by default')
     listing.add_argument('--status', choices=('open', 'resolved', 'withdrawn', 'all'), default='open')
+    for name, help_text in (('triage', 'check current open cases for closure eligibility'),
+                            ('recurrences', 'look for shortages after a recorded resolution')):
+        cmd = sub.add_parser(name, help=help_text)
+        cmd.add_argument('--as-of', type=int, help='planning evidence revision, defaults to the latest')
     for action in ('open', 'show', 'review', 'close', 'withdraw'):
         cmd = sub.add_parser(action)
         cmd.add_argument('key')
