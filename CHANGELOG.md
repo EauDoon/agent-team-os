@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Plan weighted prerequisite windows for one target and compare the dependency bound with the scheduled finish using `target-timing`.
+
 - Check support for named claims and flag lost support between evidence ledgers.
 
 - Inspect spare workers and role limits in a future interval with `capacity-calendar`.

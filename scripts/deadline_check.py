@@ -1,13 +1,16 @@
 """Check joint due-date feasibility for recorded, preemptible one-worker assignments."""
 
 from collections import Counter
+from graphlib import TopologicalSorter
 from itertools import combinations
 
 if __package__:
-    from .planning_model import assignments_by_id, forecast, open_holds, planning_roles
+    from .planning_model import (MAX_CALENDAR_WAVE, assignments_by_id, bounded, forecast,
+                                     open_holds, planning_roles)
     from .workflows import RecordError
 else:
-    from planning_model import assignments_by_id, forecast, open_holds, planning_roles
+    from planning_model import (MAX_CALENDAR_WAVE, assignments_by_id, bounded, forecast,
+                                     open_holds, planning_roles)
     from workflows import RecordError
 
 
@@ -25,6 +28,50 @@ def ancestors(seeds, items, accepted):
             required.add(key)
             pending.extend(items[key]['depends_on'])
     return required
+
+
+def target_timing(state, target, finish_by):
+    """Back-plan one target, separating dependency bounds from the actual forecast."""
+    bounded(finish_by, 1, MAX_CALENDAR_WAVE, 'finish wave')
+    report = forecast(state)
+    rows = report['assignments']
+    accepted = set(report['accepted'])
+    if target not in rows or target in accepted:
+        raise RecordError('select a known, unaccepted target')
+    required = ancestors([target], rows, accepted)
+    blockers = {k: rows[k]['status'] for k in required if rows[k]['status'] != 'scheduled'}
+    result = dict(target=target, finish_by=finish_by, through_wave=report['through_wave'],
+                  blockers=blockers, scheduled_finish=None, scheduled_margin=None, forecast_delay=None,
+                  earliest_finish=None, dependency_margin=None, windows={}, critical=[])
+    # Unconfirmed completions and stale estimates cannot supply valid durations.
+    if any(not rows[k]['remaining_effort'] for k in required):
+        return result
+
+    parents = {k: set(rows[k]['depends_on']) & required for k in required}
+    order = tuple(TopologicalSorter(parents).static_order())
+    windows = result['windows']
+    for key in order:
+        start = 1 + max((windows[p]['earliest_finish'] for p in parents[key]),
+                        default=report['through_wave'])
+        effort = rows[key]['remaining_effort']
+        windows[key] = dict(remaining=effort, earliest_start=start, earliest_finish=start + effort - 1)
+    latest = {target: finish_by}
+    for key in reversed(order):
+        row = windows[key]
+        start = latest[key] - row['remaining'] + 1
+        row.update(latest_start=start, latest_finish=latest[key], slack=start - row['earliest_start'])
+        for parent in parents[key]:
+            latest[parent] = min(latest.get(parent, finish_by), start - 1)
+
+    earliest = windows[target]['earliest_finish']
+    margin = finish_by - earliest
+    result.update(earliest_finish=earliest, dependency_margin=margin,
+                  critical=sorted(k for k in windows if windows[k]['slack'] == margin))
+    if not blockers:
+        scheduled = rows[target]['finish']
+        result.update(scheduled_finish=scheduled, forecast_delay=scheduled - earliest,
+                      scheduled_margin=finish_by - scheduled)
+    return result
 
 
 def availability(state, role, wave):
