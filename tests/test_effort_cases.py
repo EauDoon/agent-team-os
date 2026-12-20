@@ -62,6 +62,38 @@ class EffortCases(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as conn:
             return conn.execute(query).fetchall()
 
+    def test_follow_up_triage_uses_each_opening_calendar(self):
+        self.assertEqual(self.case('triage')['cases'], [])
+        self.open('A', calendar=1)
+        self.open('B')
+        self.edit(5, 'amend', ROOT / 'examples/effort-correction.json')
+        saved = self.db.read_bytes()
+        current = self.case('triage')
+        self.assertEqual(current['counts'], {'eligible': 1, 'shortfall': 1, 'inconclusive': 0})
+        self.assertEqual([(r['key'], r['calendar_revision'], r['shortfall'], r['decision'])
+                          for r in current['cases']], [('A', 1, 1, 'shortfall'), ('B', 5, 0, 'eligible')])
+        self.assertEqual(self.case('triage', '--as-of', 5)['counts']['shortfall'], 2)
+        self.assertEqual(self.case('triage', '--as-of', 4)['cases'], [])
+        self.case('triage', '--as-of', 7, ok=False)
+        self.assertEqual(self.db.read_bytes(), saved)
+
+    def test_follow_up_recurrence_requires_later_evidence_and_resolution(self):
+        self.open('A', calendar=1)
+        self.case('withdraw', 'A', '--expect', 5, *ACTOR)
+        self.open()
+        self.edit(5, 'amend', ROOT / 'examples/effort-correction.json')
+        self.terminal('close', 6)
+        self.edit(6, 'restore', 5)
+        saved = self.db.read_bytes()
+        found = self.case('recurrences')
+        self.assertEqual(found['counts'], {'still_fits': 0, 'returned': 1, 'inconclusive': 0})
+        self.assertEqual([(r['key'], r['decision'], r['shortfall'], r['resolved_revision'])
+                          for r in found['cases']], [('incident', 'returned', 1, 6)])
+        self.assertEqual(self.case('recurrences', '--as-of', 6)['cases'], [])
+        self.assertEqual(self.case('triage')['cases'], [])
+        self.assertEqual(self.case('show', 'incident')['case']['status'], 'resolved')
+        self.assertEqual(self.db.read_bytes(), saved)
+
     def test_atomic_upgrade_and_unchanged_planning_history(self):
         before = self.db.read_bytes()
         self.assertEqual(self.case('list')['cases'], [])
