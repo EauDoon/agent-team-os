@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Recheck open effort cases against each original staffing calendar and flag shortages that return after resolution.
+
 - Discover pending approvals and derive a collective review for a downstream assignment.
 
 - Follow original due dates through a portable handoff and isolate the effect of edits on the same finish evidence.

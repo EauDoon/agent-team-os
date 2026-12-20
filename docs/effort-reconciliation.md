@@ -1,5 +1,13 @@
 # Could the recorded work fit the staffing calendar?
 
+## Recheck outstanding work and earlier resolutions
+
+Run `python3 scripts/planner.py effort.sqlite effort-case triage` to recheck every currently open case against its own opening calendar and cohort. A case with eligible evidence still needs an explicit close decision. Use `effort-case recurrences` to find resolved shortages that returned after later changes, including a restore. It reports the resolution revision and the current shortage without reopening anything. Withdrawn cases appear in neither view.
+
+Both commands default to the latest planning revision. `--as-of N` pins the planning evidence while using the **current** decision journal. Cases opened after N are excluded. A recurrence needs evidence strictly later than the resolution. Use `effort-case review KEY --as-of N` to inspect a single calculation. Scope-limited studies are inconclusive. Counts describe cases, since several may cover the same work.
+
+For example, open two cases after revision 5 in the example below, both on evidence 3 and using calendars 1 and 5 respectively. After the correction at revision 6, triage shows one unit short on calendar 1 and an eligible case on calendar 5. Close the second case, then restore revision 5. At revision 7 recurrences shows four required units for three slots on calendar 5. The resolved decision remains in the journal.
+
 Two operators can each report a worker-wave by the end of wave 1. Each report is individually valid. Together they would require two people. Reconcile their checkpoints against a saved staffing calendar before using that calendar to explain the work.
 
 ## Review one set of reports against three calendars
