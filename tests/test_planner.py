@@ -51,6 +51,40 @@ class PlannerCLI(unittest.TestCase):
     def edit(self, revision, *args, scenario='baseline', ok=True):
         return self.call(*args, '--expect', revision, *self.actor, scenario=scenario, ok=ok)
 
+    def test_target_timing_separates_shared_staff_from_weighted_dependency_windows(self):
+        self.edit(1, 'workers', 2)
+        self.edit(2, 'effort', 'build', 3)
+        self.edit(3, 'effort', 'design', 2)
+        self.edit(4, 'staff', 'Maker', 1)
+        original = self.db.read_bytes()
+        args = ('target-timing', 'review', '--finish-by', 5, '--revision')
+        free, limited = self.call(*args, 4), self.call(*args, 5)
+        self.assertEqual(free['windows'], limited['windows'])
+        self.assertEqual({k: v['latest_start'] for k, v in free['windows'].items()},
+                         {'spec': 1, 'build': 2, 'design': 3, 'review': 5})
+        self.assertEqual(limited['critical'], ['build', 'review', 'spec'])
+        self.assertEqual(limited['windows']['design']['slack'], 1)
+        self.assertEqual((free['forecast_delay'], limited['forecast_delay']), (0, 2))
+        self.assertEqual(limited['scheduled_margin'], -2)
+        self.assertEqual(self.db.read_bytes(), original)
+
+    def test_target_timing_uses_observed_remaining_work_and_marks_blockers(self):
+        self.edit(1, 'accept', 'spec')
+        self.edit(2, 'effort', 'build', 6)
+        self.observe(3, 2, [{'id': 'build', 'spent': 1, 'remaining': 3}])
+        args = ('target-timing', 'review', '--finish-by', 5, '--revision')
+        row = self.call(*args, 4)
+        self.assertNotIn('spec', row['windows'])
+        self.assertEqual((row['earliest_finish'], row['dependency_margin']), (6, -1))
+        self.assertEqual(row['windows']['build']['earliest_start'], 3)
+        self.edit(4, 'open', 'design', 'pause', '--owner', 'ops')
+        held = self.call(*args, 5)
+        self.assertEqual(held['blockers']['design'], 'held')
+        self.assertIsNone(held['scheduled_finish'])
+        self.assertIsNone(held['forecast_delay'])
+        self.call('target-timing', 'spec', '--finish-by', 5, '--revision', 5, ok=False)
+        self.call('target-timing', 'review', '--finish-by', 0, '--revision', 5, ok=False)
+
     def test_capacity_calendar_clips_segments_and_includes_role_outages_after_finish(self):
         self.edit(1, 'workers', 2)
         self.edit(2, 'outage', 'Maker', 5, 6)

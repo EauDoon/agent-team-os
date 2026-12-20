@@ -21,7 +21,7 @@ if __package__:
     from .effort_reconciliation import MAX_INCREMENTS, reconcile
     from .commitment_outcomes import commitment_outcomes, compare_outcomes
     from . import effort_cases, review_handoff
-    from .deadline_check import deadline_check, deadline_staffing, settled_target
+    from .deadline_check import deadline_check, deadline_staffing, settled_target, target_timing
     from .deadline_extension import deadline_extension
     from .planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
                                  observe, open_holds, planning_roles, review_rechecks, review_transfer, short_text)
@@ -35,7 +35,7 @@ else:
     from commitment_outcomes import commitment_outcomes, compare_outcomes
     import effort_cases
     import review_handoff
-    from deadline_check import deadline_check, deadline_staffing, settled_target
+    from deadline_check import deadline_check, deadline_staffing, settled_target, target_timing
     from deadline_extension import deadline_extension
     from planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
                                  observe, open_holds, planning_roles, review_rechecks, review_transfer, short_text)
@@ -966,6 +966,8 @@ def run(args):
         revision, state = load(db, name, getattr(args, 'revision', None))
         if args.command in ('capacity-calendar', 'fit-work'):
             return capacity_calendar(args, revision, state)
+        if args.command == 'target-timing':
+            return {'scenario': name, 'revision': revision, **target_timing(state, args.assignment, args.finish_by)}
         if args.command == 'transfer-options':
             return {'scenario': name, 'revision': revision, **transfer_options(state, args.assignment)}
         if args.command == 'owner-impact':
@@ -1227,6 +1229,7 @@ def parser():
         'accept-batch': 'sign off every reviewed output in a single decision',
         'capacity-calendar': 'inspect scheduled and unused worker slots by role and future interval',
         'fit-work': 'find uninterrupted openings for simultaneous role needs without displacing work',
+        'target-timing': 'work backwards from a finish wave and compare with scheduled delivery',
         'transfer-options': 'compare all incoming roles for one unfinished assignment',
         'owner-impact': 'preview lifting each owner group separately and identify shared blockers',
         'review-transfer': 'review moving an unfinished assignment to another roster role',
@@ -1288,13 +1291,15 @@ def parser():
         sub[key].add_argument('assignments', nargs='+', help='2 to 64 distinct output assignment IDs')
     sub['review-acceptance'].add_argument('--revision', type=int, required=True, help='pinned planning revision')
     sub['accept-batch'].add_argument('--review-sha256', required=True, help='digest of the ready cohort review')
+    sub['target-timing'].add_argument('assignment')
+    sub['target-timing'].add_argument('--finish-by', type=int, required=True)
     sub['transfer-options'].add_argument('assignment')
     for key in ('capacity-calendar', 'fit-work'):
         sub[key].add_argument('--first', type=int, required=True, help='first future wave')
         sub[key].add_argument('--last', type=int, required=True, help='last usable wave, inclusive')
     sub['fit-work'].add_argument('--need', nargs=2, action='append', required=True, metavar=('ROLE', 'COUNT'))
     sub['fit-work'].add_argument('--duration', type=int, required=True, help='consecutive waves needed')
-    for key in ('owner-impact', 'transfer-options', 'capacity-calendar', 'fit-work'):
+    for key in ('owner-impact', 'target-timing', 'transfer-options', 'capacity-calendar', 'fit-work'):
         sub[key].add_argument('--revision', type=int, required=True, help='pinned planning revision')
     for key in ('review-transfer', 'transfer-role'):
         sub[key].add_argument('assignment')
