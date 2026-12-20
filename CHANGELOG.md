@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Discover pending approvals and derive a collective review for a downstream assignment.
+
 - Follow original due dates through a portable handoff and isolate the effect of edits on the same finish evidence.
 
 - Plan weighted prerequisite windows for one target and compare the dependency bound with the scheduled finish using `target-timing`.

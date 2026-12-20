@@ -17,6 +17,26 @@ python3 -m json.tool signoff-review.json
 
 Read the output contracts, evidence requirements and observations for both members. The approval note finished at wave 1. Build finished by wave 2 and its exact finish is unknown. Both have zero remaining work and can be signed off at the current wave, 2. The preview lists `criteria` and `review` under `newly_dependency_ready`.
 
+## Find completed work and plan a downstream signoff
+
+```sh
+python3 scripts/planner.py signoff.sqlite acceptance-queue --revision 4
+python3 scripts/planner.py signoff.sqlite signoff-for review --revision 4
+```
+
+The queue lists unaccepted observations with zero remaining work. It
+separates blocked outputs from eligible ones. Each release list assumes
+approval of just that output. In this example approval alone releases
+criteria. Build alone releases nothing.
+
+For a downstream assignment, `signoff-for` selects its direct unaccepted
+prerequisites. With two or more, the nested review matches the explicit
+cohort review, including the digest. Check `target_released` as well as
+the cohort status because the downstream assignment can have its own hold.
+One eligible prerequisite calls for individual review. Neither a singleton
+nor an empty selection produces a collective review. Both commands leave
+the workspace unchanged. Inspect the actual evidence before approving.
+
 The operator checks the actual outputs against the named contracts separately. The planner records the supplied observations and signoff. It does not inspect the deliverables, verify staff identity or launch work. Dependency readiness concerns accepted prerequisites and outstanding holds. Staffing and calendar availability are separate checks.
 
 After reviewing the saved JSON, use its digest. The following shell example reads the digest from the same file the operator inspected.

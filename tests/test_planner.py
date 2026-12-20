@@ -51,6 +51,34 @@ class PlannerCLI(unittest.TestCase):
     def edit(self, revision, *args, scenario='baseline', ok=True):
         return self.call(*args, '--expect', revision, *self.actor, scenario=scenario, ok=ok)
 
+    def test_signoff_discovery_lists_completed_work_and_individual_impact(self):
+        self.observe(1, 2, [{'id': 'spec', 'spent': 1, 'remaining': 0},
+                            {'id': 'memo', 'spent': 1, 'remaining': 1}])
+        self.edit(2, 'open', 'spec', 'waiting', '--owner', 'ops')
+        original = self.db.read_bytes()
+        args = ('acceptance-queue', '--revision')
+        eligible = self.call(*args, 2)
+        self.assertEqual(eligible['eligible'], ['spec'])
+        self.assertEqual(eligible['releases'], {'spec': ['build', 'design']})
+        self.assertEqual(self.call(*args, 3)['blocked'], {'spec': ['held']})
+        self.assertEqual(self.call(*args, 1)['eligible'], [])
+        self.assertEqual(self.db.read_bytes(), original)
+
+    def test_signoff_discovery_derives_the_existing_review_without_applying_it(self):
+        self.edit(1, 'accept', 'spec')
+        self.observe(2, 2, [{'id': 'build', 'spent': 1, 'remaining': 0},
+                            {'id': 'design', 'spent': 1, 'remaining': 0}])
+        original = self.db.read_bytes()
+        derived = self.call('signoff-for', 'review', '--revision', 3)
+        explicit = self.call('review-acceptance', 'design', 'build', '--revision', 3)
+        self.assertEqual(derived['required'], ['build', 'design'])
+        self.assertEqual(derived['review']['review_sha256'], explicit['review_sha256'])
+        self.assertTrue(derived['target_released'])
+        self.assertEqual(self.call('signoff-for', 'build', '--revision', 3)['required'], [])
+        self.assertEqual(self.call('signoff-for', 'review', '--revision', 2)['status'], 'blocked')
+        self.call('signoff-for', 'spec', '--revision', 3, ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+
     def test_target_timing_separates_shared_staff_from_weighted_dependency_windows(self):
         self.edit(1, 'workers', 2)
         self.edit(2, 'effort', 'build', 3)
