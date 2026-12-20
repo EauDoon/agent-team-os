@@ -51,6 +51,35 @@ class PlannerCLI(unittest.TestCase):
     def edit(self, revision, *args, scenario='baseline', ok=True):
         return self.call(*args, '--expect', revision, *self.actor, scenario=scenario, ok=ok)
 
+    def test_capacity_calendar_clips_segments_and_includes_role_outages_after_finish(self):
+        self.edit(1, 'workers', 2)
+        self.edit(2, 'outage', 'Maker', 5, 6)
+        original = self.db.read_bytes()
+        args = ('capacity-calendar', '--revision', 3)
+        report = self.call(*args, '--first', 2, '--last', 7)
+        self.assertEqual((report['scheduled_worker_waves'], report['free_worker_waves']), (3, 9))
+        self.assertEqual(report['intervals'][0]['active'], ['build', 'design'])
+        closed = next(row for row in report['intervals'] if row['first'] == 5)
+        self.assertEqual((closed['last'], closed['workers_free'], closed['role_free']['Maker']), (6, 2, 0))
+        self.assertEqual(len(self.call(*args, '--first', 9, '--last', 10**9)['intervals']), 1)
+        self.call(*args, '--first', 5, '--last', 4, ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+
+    def test_fit_work_respects_shared_workers_and_contiguous_ranges(self):
+        self.edit(1, 'workers', 2)
+        self.edit(2, 'outage', 'Maker', 6, 6)
+        self.edit(3, 'open', 'review', 'hold', '--owner', 'ops')
+        original = self.db.read_bytes()
+        args = ('fit-work', '--first', 1, '--last', 10, '--duration', 2, '--need', 'Analyst', 1)
+        pair = (*args, '--need', 'Maker', 1, '--revision')
+        self.assertEqual(self.call(*pair, 1)['status'], 'no_fit')
+        self.assertEqual(self.call(*pair, 2)['start_ranges'], [[4, 9]])
+        self.assertEqual(self.call(*pair, 3)['start_ranges'], [[4, 4], [7, 9]])
+        self.assertEqual(self.call(*args, '--revision', 3)['start_ranges'], [[3, 9]])
+        self.assertIsNone(self.call(*pair, 4)['start_ranges'])
+        self.call(*args, '--revision', 2, '--need', 'Analyst', 1, ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+
     def test_previews_track_unverified_deadlines_through_correction(self):
         self.edit(1, 'deadline', 'spec', 3)
         row = {'id': 'spec', 'spent': 2, 'remaining': 0}
