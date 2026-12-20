@@ -2,6 +2,14 @@
 
 When `deadline-check` proves a portfolio of outstanding deadlines infeasible, an operator may be able to move just one. Use `deadline-extension TASK --latest WAVE` to find the smallest supported postponement inside an inclusive window. It protects every other outstanding due wave, keeps the recorded calendar and staffing fixed, and reads a single saved scenario revision.
 
+## When no single date change is enough
+
+Use `deadline-relief --protect review` to find the fewest due dates to renegotiate. It tries every tied choice at the first feasible size. Protect more dates if needed to leave at most five negotiable dates. Suspending a date keeps its work in the plan, including any prerequisite still needed for a retained deadline. A choice with no dates left has no deadline witness.
+
+Use `deadline-shift --protect review --max-waves 4` for a uniform postponement of the other outstanding dates. The study starts at zero and checks each whole wave up to the requested limit (1–12). If a smaller trial is unresolved, the command returns unknown. The relief study also marks an incomplete tie list with `options_complete=false`.
+
+Both commands accept repeated `--protect ID` and an optional saved `--revision`. Neither edits the scenario. With one worker, unit efforts, approval, build and criteria due at wave 1 and review due at 3 after criteria, three pairs tie for minimum relief. A common shift needs three waves to keep review fixed. Two waves suffice if review moves too.
+
 ## Reproduce the decision
 
 From a checkout or extracted package, use a new local database. The [synthetic input plan](../examples/deadline-extension-plan.json) has one worker and four tasks. Approval is due at wave 1, the two-wave build is due at wave 6, and review is due at wave 2. Review depends on one wave of criteria work.
