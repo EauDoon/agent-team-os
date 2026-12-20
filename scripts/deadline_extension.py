@@ -1,5 +1,7 @@
 """Find a defensible postponement of one deadline with every peer commitment fixed."""
 
+from itertools import combinations
+
 if __package__:
     from .deadline_check import MAX_SEARCH_WAVES, checked_witness, deadline_check
     from .planning_model import MAX_CALENDAR_WAVE, assignments_by_id, forecast
@@ -11,6 +13,66 @@ else:
 
 
 MAX_DATE_CHECKS = 12
+
+
+def _joint_dates(state, protect):
+    context = deadline_check(state)
+    due = context['due']
+    if not due:
+        raise RecordError('joint deadline study requires outstanding deadlines')
+    if len(protect) != len(set(protect)) or set(protect) - due.keys():
+        raise RecordError('protect distinct outstanding deadlines only')
+    return context, sorted(due.keys() - set(protect))
+
+
+def deadline_relief(state, protect):
+    """Find smallest sets of due dates to renegotiate. Never remove the work itself."""
+    context, movable = _joint_dates(state, protect)
+    if len(movable) > 5:
+        raise RecordError('protect more dates to leave at most five negotiable deadlines')
+    result = {'protected': sorted(protect), 'minimum_dates': None, 'options': [], 'trials': []}
+    for count in range(len(movable) + 1):
+        unresolved = False
+        for keys in combinations(movable, count):
+            retained = {k: v for k, v in state['deadlines'].items() if k not in keys}
+            trial = deadline_check({**state, 'deadlines': retained}) if keys else context
+            check = trial['baseline']
+            result['trials'].append({'relax': list(keys), 'status': check['status'],
+                                     'reason': check.get('reason')})
+            if check['status'] in ('feasible', 'no_outstanding_deadlines'):
+                result['options'].append({'relax': list(keys), 'remaining_due': trial['due'],
+                                          'witness': check.get('witness')})
+            elif check['status'] != 'infeasible':
+                unresolved = True
+        if result['options']:
+            return {**result, 'status': 'minimum', 'minimum_dates': count, 'options_complete': not unresolved}
+        if unresolved:
+            return {**result, 'status': 'unknown', 'options_complete': False}
+    return {**result, 'status': 'infeasible', 'options_complete': True}
+
+
+def deadline_shift(state, protect, max_waves):
+    """Test a common offset in increasing order, retaining protected and settled dates."""
+    context, movable = _joint_dates(state, protect)
+    if not 1 <= max_waves <= MAX_DATE_CHECKS:
+        raise RecordError(f'max-waves must be between 1 and {MAX_DATE_CHECKS}')
+    if any(context['due'][key] + max_waves > MAX_CALENDAR_WAVE for key in movable):
+        raise RecordError('requested shift exceeds the planning calendar')
+    result = {'protected': sorted(protect), 'movable': movable, 'minimum_waves': None,
+              'max_waves': max_waves, 'trials': []}
+    for delta in range(max_waves + 1 if movable else 1):
+        dates = dict(state['deadlines'])
+        for key in movable:
+            dates[key] += delta
+        trial = deadline_check({**state, 'deadlines': dates}) if delta else context
+        check = trial['baseline']
+        result['trials'].append({'waves': delta, 'status': check['status'], 'reason': check.get('reason')})
+        if check['status'] == 'feasible':
+            return {**result, 'status': 'minimum', 'minimum_waves': delta, 'due': trial['due'],
+                    'witness': check['witness']}
+        if check['status'] != 'infeasible':
+            return {**result, 'status': 'unknown'}
+    return {**result, 'status': 'infeasible'}
 
 
 class DateBounds:
