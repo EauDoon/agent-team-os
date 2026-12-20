@@ -536,6 +536,74 @@ def deadline_rows(frame):
     return rows
 
 
+def finish_evidence(frame, alias):
+    """Use the verified schedule or observation, never the acceptance wave."""
+    row = frame['forecast']['tasks'][alias - 1]
+    if row['status'] == 'scheduled':
+        return 'forecast', row['finish'], row['finish']
+    observed = frame['inputs']['tasks'][alias - 1]['observed']
+    if not observed or observed['needs_recheck'] or observed['remaining']:
+        return 'unavailable', None, None
+    exact = observed['completed_wave']
+    if exact is not None:
+        return 'observation', exact, exact
+    return 'observation', observed['earliest_completion'], observed['completed_by_wave']
+
+
+def assess_date(low, high, due):
+    if due is None:
+        return None
+    if low is None:
+        return 'unknown'
+    return 'late' if low > due else 'on_time' if high <= due else 'uncertain'
+
+
+def commitments_at(frames, anchor):
+    """Follow the anchor's dates by numeric task alias, including cleared dates."""
+    demand(anchor in frames)
+    dates = {row['task']: row['due'] for row in deadline_rows(frames[anchor])}
+    demand(dates)
+    timeline = []
+    for revision, frame in frames.items():
+        if revision < anchor:
+            continue
+        commitments = []
+        for alias, due in dates.items():
+            basis, low, high = finish_evidence(frame, alias)
+            commitments.append({
+                'task': alias, 'original_due': due, 'current_due': frame['inputs']['tasks'][alias - 1]['due'],
+                'basis': basis, 'assessment': assess_date(low, high, due),
+                'variance_min': None if low is None else low - due,
+                'variance_max': None if high is None else high - due,
+            })
+        timeline.append({'revision': revision, 'decision': frame['decision'], 'commitments': commitments})
+    return {'anchor': anchor, 'timeline': timeline}
+
+
+def deadline_edits(frames):
+    """Isolate the effect of a date edit while holding the later evidence fixed."""
+    edits = []
+    previous = None
+    for revision, frame in frames.items():
+        current = frame['inputs']['tasks']
+        if previous is not None:
+            for alias, (old, new) in enumerate(zip(previous, current), 1):
+                before, after = old['due'], new['due']
+                if before == after:
+                    continue
+                kind = ('added' if before is None else 'removed' if after is None else
+                        'extended' if after > before else 'tightened')
+                basis, low, high = finish_evidence(frame, alias)
+                edits.append({
+                    'revision': revision, 'decision': frame['decision'], 'task': alias, 'kind': kind,
+                    'previous_due': before, 'current_due': after, 'basis': basis,
+                    'finish_min': low, 'finish_max': high, 'previous_rule': assess_date(low, high, before),
+                    'current_rule': assess_date(low, high, after),
+                })
+        previous = current
+    return edits
+
+
 def deadline_changes(frames):
     """Show changes to dated tasks between adjacent reviews, without inferring earlier history."""
     changes = []
@@ -563,6 +631,10 @@ def main():
                        help='find the fewest workers that forecast a complete schedule by WAVE per revision')
     group.add_argument('--blockers', action='store_true',
                        help='trace all scheduling blockers to their sources and dependent tasks')
+    group.add_argument('--commitments-at', type=int, metavar='REVISION',
+                       help='follow the deadlines at one included revision through later forecasts and observations')
+    group.add_argument('--deadline-edits', action='store_true',
+                       help='compare old and new dates using the same later finish evidence')
     group.add_argument('--deadline-changes', action='store_true',
                        help='list changed deadline rows between consecutive revisions')
     group.add_argument('--deadlines', action='store_true',
@@ -581,6 +653,7 @@ def main():
     group.add_argument('--compare', type=int, nargs=2, metavar=('BEFORE', 'AFTER'))
     args = parser.parse_args()
     if args.preview_resolve is not None and (args.blockers or args.deadlines or args.deadline_changes or args.role is not None
+                                             or args.commitments_at is not None or args.deadline_edits
                                              or args.task is not None or args.compare is not None
                                              or args.revision is not None or args.finish_by is not None):
         parser.error('--preview-resolve can only be combined with a staffing preview')
@@ -602,6 +675,10 @@ def main():
             result = {'task': args.task, 'timeline': [task_row(frame, args.task) for frame in frames.values()]}
         elif args.blockers:
             result = {'timeline': [blocker_row(frame) for frame in frames.values()]}
+        elif args.commitments_at is not None:
+            result = commitments_at(frames, args.commitments_at)
+        elif args.deadline_edits:
+            result = {'edits': deadline_edits(frames)}
         elif args.deadline_changes:
             result = {'changes': deadline_changes(frames)}
         elif args.deadlines:

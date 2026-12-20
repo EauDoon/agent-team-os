@@ -1449,6 +1449,42 @@ class PlannerCLI(unittest.TestCase):
         self.review(path, '0' * 64, '--task', 4, ok=False)
         self.assertEqual(path.read_bytes(), raw)
 
+    def test_portable_promises_preserve_uncertainty_and_cleared_dates(self):
+        self.edit(1, 'deadline', 'spec', 3)
+        done = {'id': 'spec', 'spent': 2, 'remaining': 0}
+        self.observe(2, 6, [done])
+        self.edit(3, 'deadline', 'spec', 6)
+        self.edit(4, 'clear-deadline', 'spec')
+        self.edit(5, 'deadline', 'memo', 8)
+        receipt = self.handoff(1, 6)
+        path = self.root / 'handoff.json'
+        self.db.unlink()
+        timeline = self.review(path, receipt['sha256'], '--commitments-at', 2)['timeline']
+        self.assertTrue(all(len(frame['commitments']) == 1 for frame in timeline))
+        last = timeline[-1]['commitments'][0]
+        self.assertEqual(last, {'task': 5, 'original_due': 3, 'current_due': None, 'basis': 'observation',
+                                'assessment': 'uncertain', 'variance_min': -1, 'variance_max': 3})
+        edits = self.review(path, receipt['sha256'], '--deadline-edits')['edits']
+        self.assertEqual([r['kind'] for r in edits], ['added', 'extended', 'removed', 'added'])
+        self.assertEqual((edits[1]['previous_rule'], edits[1]['current_rule']), ('uncertain', 'on_time'))
+        self.assertIsNone(edits[2]['current_rule'])
+        self.review(path, receipt['sha256'], '--commitments-at', 1, ok=False)
+        self.review(path, receipt['sha256'], '--commitments-at', 7, ok=False)
+        self.review(path, '0' * 64, '--deadline-edits', ok=False)
+
+    def test_portable_promises_distinguish_acceptance_from_completion(self):
+        self.edit(1, 'deadline', 'spec', 3)
+        self.edit(2, 'accept', 'spec')
+        self.edit(3, 'deadline', 'spec', 2)
+        receipt = self.handoff(2, 4)
+        path = self.root / 'handoff.json'
+        edit, = self.review(path, receipt['sha256'], '--deadline-edits')['edits']
+        self.assertEqual(edit['kind'], 'tightened')
+        self.assertEqual((edit['previous_rule'], edit['current_rule']), ('unknown', 'unknown'))
+        row = self.review(path, receipt['sha256'], '--commitments-at', 2)['timeline'][-1]['commitments'][0]
+        self.assertEqual(row['basis'], 'unavailable')
+        self.assertIsNone(row['variance_min'])
+
     def test_detached_deadline_timeline_separates_forecasts_from_observations(self):
         self.edit(1, 'deadline', 'spec', 3)
         self.edit(2, 'deadline', 'build', 1)
