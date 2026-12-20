@@ -22,7 +22,7 @@ if __package__:
     from .commitment_outcomes import commitment_outcomes, compare_outcomes
     from . import effort_cases, review_handoff
     from .deadline_check import deadline_check, deadline_staffing, settled_target, target_timing
-    from .deadline_extension import deadline_extension
+    from .deadline_extension import deadline_extension, deadline_relief, deadline_shift
     from .planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
                                  observe, open_holds, planning_roles, review_rechecks, review_transfer, short_text)
     from .version import add_version_flag
@@ -36,7 +36,7 @@ else:
     import effort_cases
     import review_handoff
     from deadline_check import deadline_check, deadline_staffing, settled_target, target_timing
-    from deadline_extension import deadline_extension
+    from deadline_extension import deadline_extension, deadline_relief, deadline_shift
     from planning_model import (assignments_by_id, change, compare, flag_rechecks, forecast, initial_state,
                                  observe, open_holds, planning_roles, review_rechecks, review_transfer, short_text)
     from version import add_version_flag
@@ -1097,6 +1097,10 @@ def run(args):
                           witness_sha256=digest(encode(report['deadline_check']['baseline']['witness'])))
             state['deadlines'][args.assignment] = report['proposed_wave']
             return append(db, name, revision + 1, args, state, detail, operation='deadline')
+        if args.command == 'deadline-relief':
+            return {'scenario': name, 'revision': revision, **deadline_relief(state, args.protect)}
+        if args.command == 'deadline-shift':
+            return {'scenario': name, 'revision': revision, **deadline_shift(state, args.protect, args.max_waves)}
         if args.command == 'deadline-extension':
             return {'scenario': name, 'revision': revision, **deadline_extension(state, args.assignment, args.latest)}
         if args.command == 'deadline-staffing':
@@ -1285,6 +1289,8 @@ def parser():
         'review-date': 'check a pinned fork date against the destination scenario',
         'adopt-date': 'record one checked date from a direct fork on the guarded destination',
         'deadline-extension': 'find the least justified postponement of one deadline while protecting its peers',
+        'deadline-relief': 'find smallest sets of outstanding deadlines to renegotiate',
+        'deadline-shift': 'find the least common shift for unprotected deadlines',
         'deadline-staffing': 'find the fewest allowed workers with a verified schedule for outstanding deadlines',
         'deadline-check': 'test deadline feasibility and a one-role-slot staffing counterfactual',
         'handoff-map': 'look up task and role aliases privately in the local workspace',
@@ -1364,6 +1370,11 @@ def parser():
         if key != 'review-fork':
             sub[key].add_argument('assignment')
         sub[key].add_argument('--source-revision', type=int, required=True)
+    for command in ('deadline-relief', 'deadline-shift'):
+        sub[command].add_argument('--protect', action='append', default=[], metavar='ID',
+                                  help='keep this outstanding deadline fixed, repeat for additional dates')
+        sub[command].add_argument('--revision', type=int, help='pin a saved scenario revision')
+    sub['deadline-shift'].add_argument('--max-waves', type=int, required=True, help='inclusive extension limit, 1 to 12')
     sub['deadline-extension'].add_argument('assignment')
     sub['deadline-extension'].add_argument('--latest', type=int, required=True, help='inclusive latest acceptable due wave')
     sub['deadline-extension'].add_argument('--revision', type=int, help='pin a saved scenario revision')
