@@ -67,6 +67,39 @@ class TransferCLI(unittest.TestCase):
         path.write_text(json.dumps(dict(through_wave=wave, assignments=rows)), encoding='utf-8')
         return path
 
+    def test_compare_all_transfer_options_at_one_revision(self):
+        self.edit(5, 'staff', 'Reviewer', 0)
+        self.edit(6, 'open', 'build', 'hold', '--owner', 'planner')
+        original = self.db.read_bytes()
+        report = self.call('transfer-options', 'build', '--revision', 6)
+        self.assertEqual((report['outgoing_role'], report['current_finish'], report['deadline']), ('Maker', 3, 2))
+        analyst, other, blocked = report['options']
+        self.assertEqual([item['incoming_role'] for item in report['options']], ['Analyst', 'Coordinator', 'Reviewer'])
+        self.assertEqual((analyst['status'], analyst['finish'], analyst['late_by']), ('ready', 2, 0))
+        self.assertIn('build', analyst['no_longer_late'])
+        self.assertFalse(other['complete_forecast'])
+        self.assertEqual((blocked['status'], blocked['finish']), ('incoming_role_unstaffed', None))
+        held = self.call('transfer-options', 'build', '--revision', 7)
+        self.assertEqual({item['status'] for item in held['options']}, {'operator_gate'})
+        self.call('transfer-options', 'absent', '--revision', 5, ok=False)
+        self.assertEqual(original, self.db.read_bytes())
+
+    def test_owner_impact_includes_inherited_holds_and_omits_resolved_keys(self):
+        self.edit(5, 'open', 'criteria', 'part', '--owner', 'ops')
+        self.edit(6, 'open', 'review', 'signoff', '--owner', 'legal')
+        self.edit(7, 'resolve', 'part')
+        original = self.db.read_bytes()
+        report = self.call('owner-impact', '--revision', 7)
+        self.assertEqual(report['joint_tasks'], {'review': ['legal', 'ops']})
+        legal, ops = report['owners']
+        self.assertEqual(legal['remaining_holds'], {'part': ['review']})
+        self.assertEqual(legal['newly_scheduled'], [])
+        self.assertEqual(ops['newly_scheduled'], ['criteria'])
+        after = self.call('owner-impact', '--revision', 8)
+        self.assertEqual(after['joint_tasks'], {})
+        self.assertEqual([item['owner'] for item in after['owners']], ['legal'])
+        self.assertEqual(self.db.read_bytes(), original)
+
     def test_only_role_changes_and_two_distinct_work_windows(self):
         contents = self.db.read_bytes()
         preview = self.call('review-transfer', 'build', '--to', 'Analyst', '--revision', 5)
