@@ -221,7 +221,8 @@ def inspection_date(value: str):
 
 
 def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *,
-                     as_of: str | None = None, max_age_days: int | None = None) -> dict:
+                     as_of: str | None = None, max_age_days: int | None = None,
+                     required_claims: list[str] | None = None) -> dict:
     require_record('evidence', ledger)
     changed_sources = [] if changed_sources is None else changed_sources
     sources = {source['id']: source for source in ledger['sources']}
@@ -247,6 +248,18 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
             if age < 0 or age > max_age_days:
                 freshness['future_sources' if age < 0 else 'stale_sources'].append(key)
                 review_sources.add(key)
+    required_claims = [] if required_claims is None else required_claims
+    selected = {claim['id']: claim for claim in ledger['claims']}
+    if (any(not isinstance(key, str) or key not in selected for key in required_claims)
+            or len(set(required_claims)) != len(required_claims)):
+        raise RecordError('required claims must be distinct existing claim IDs')
+    decisions = []
+    for key in required_claims:
+        claim = selected[key]
+        flagged = sorted(set(claim['source_ids']) & review_sources)
+        ready = claim['status'] == 'supported' and bool(claim['source_ids']) and not flagged
+        decisions.append({'id': key, 'status': claim['status'], 'ready': ready, 'review_sources': flagged,
+                          'next_step': claim['next_step']})
     references = {key: [] for key in sources}
     affected = []
     unresolved = []
@@ -263,14 +276,34 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
             unresolved.append({'id': claim['id'], 'status': claim['status'], 'next_step': claim['next_step']})
         if claim['status'] == 'assumption':
             assumptions.append(claim['id'])
-    return {'source_claims': dict(sorted(references.items())), 'affected_claims': affected,
+    return {**({'required_claims': decisions} if decisions else {}),
+            'source_claims': dict(sorted(references.items())), 'affected_claims': affected,
             'freshness': freshness,
             'unresolved_claims': unresolved, 'assumptions': assumptions,
             'unused_sources': sorted(key for key, claims in references.items() if not claims),
             'note': 'Affected claims need reinspection; their recorded status has not been changed.'}
 
 
-def compare_evidence(before: object, after: object) -> dict:
+def support_changes(before: dict, after: dict) -> dict:
+    """Track recorded support by claim ID, independently of source rechecks."""
+    old = {claim['id']: claim for claim in before['claims']}
+    new = {claim['id']: claim for claim in after['claims']}
+    result = {'removed': [], 'downgraded': [], 'gained': []}
+    for key in sorted(old.keys() | new.keys()):
+        previous = old.get(key, {}).get('status')
+        current = new.get(key, {}).get('status')
+        if (previous == 'supported') == (current == 'supported'):
+            continue
+        if current == 'supported':
+            kind = 'gained'
+        else:
+            kind = 'removed' if key not in new else 'downgraded'
+        result[kind].append({'id': key, 'before': previous, 'after': current,
+                             'next_step': new.get(key, {}).get('next_step')})
+    return result
+
+
+def compare_evidence(before: object, after: object, *, include_support: bool = False) -> dict:
     require_record('evidence', before)
     require_record('evidence', after)
     result = {}
@@ -289,6 +322,8 @@ def compare_evidence(before: object, after: object) -> dict:
     surviving = {claim['id'] for claim in after['claims']}
     result['changed'] = any(result.values())
     result['recheck_claims'] = sorted((impacted | set(result['claims_added'] + result['claims_changed'])) & surviving)
+    if include_support:
+        result['support_changes'] = support_changes(before, after)
     result['note'] = 'Changed source records and claim text need review; this comparison does not inspect sources or alter support status.'
     return result
 
@@ -530,9 +565,13 @@ def main() -> int:
     evidence_comparison = commands.add_parser('compare-evidence')
     evidence_comparison.add_argument('before', type=Path)
     evidence_comparison.add_argument('after', type=Path)
+    evidence_comparison.add_argument('--fail-on-support-loss', action='store_true',
+                                     help='exit 1 if a previously supported claim was removed or lost support')
     evidence = commands.add_parser('evidence')
     evidence.add_argument('file', type=Path)
     evidence.add_argument('--changed-source', action='append', default=[])
+    evidence.add_argument('--require-claim', action='append', default=[], metavar='ID',
+                          help='require this claim to have recorded support and no flagged sources, repeat for each')
     evidence.add_argument('--require-current', action='store_true',
                           help='exit 1 unless there is at least one source and every recorded date is current')
     evidence.add_argument('--as-of')
@@ -578,12 +617,14 @@ def main() -> int:
             result = inspect_capacity(load_json(args.file), accepted=args.accepted, blocked=args.blocked,
                                       workers=args.workers, focus=args.focus)
         elif args.command == 'compare-evidence':
-            result = compare_evidence(load_json(args.before), load_json(args.after))
+            result = compare_evidence(load_json(args.before), load_json(args.after),
+                                      include_support=args.fail_on_support_loss)
         elif args.command == 'evidence':
             if args.require_current and (args.as_of is None or args.max_age_days is None):
                 raise RecordError('requiring current evidence needs an explicit date and maximum age')
             result = inspect_evidence(load_json(args.file), args.changed_source,
-                                      as_of=args.as_of, max_age_days=args.max_age_days)
+                                      as_of=args.as_of, max_age_days=args.max_age_days,
+                                      required_claims=args.require_claim)
         elif args.command == 'compare-audits':
             result = compare_audits(load_json(args.before), load_json(args.after))
         elif args.command == 'audit':
@@ -608,6 +649,11 @@ def main() -> int:
             ok = bool(result['source_claims']) and not any(freshness[k] for k in
                         ('stale_sources', 'future_sources', 'unknown_date_sources'))
             result['all_source_dates_current'] = ok
+        if args.command == 'evidence' and args.require_claim:
+            ok = ok and all(row['ready'] for row in result['required_claims'])
+        if args.command == 'compare-evidence' and args.fail_on_support_loss:
+            changes = result['support_changes']
+            ok = not changes['removed'] and not changes['downgraded']
         rendered = json.dumps({'ok': ok, 'inspection': result}, indent=2, allow_nan=False)
     except RecordError as exc:
         # A named rule failed. The reason and masked diagnostics are fixed text.
