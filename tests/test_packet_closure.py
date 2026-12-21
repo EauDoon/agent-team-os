@@ -62,6 +62,37 @@ class ClosurePacketTests(unittest.TestCase):
         self.assertTrue(result['closure']['ready'])
         self.assertTrue(verify_receipt(result, make_receipt(result))['matches'])
 
+    def test_recipient_claims_check_closure_membership_even_on_matching_bytes(self):
+        self.evidence['claims'].append(dict(self.evidence['claims'][0], id='omitted'))
+        valid = self.inspect(required_claims=['empty-name'])
+        receipt = make_receipt(valid)
+        result = self.inspect(required_claims=['empty-name', 'omitted'])
+        self.assert_not_ready(result)
+        self.assertEqual(result['closure']['missing_required_claims'], ['omitted'])
+        self.assertFalse(verify_receipt(result, receipt)['matches'])
+        for invalid in [[], [' '], ['a', 'a'], ['x'] * 65]:
+            with self.assertRaises(ValueError):
+                self.inspect(required_claims=invalid)
+
+    def test_packet_dates_cover_cited_sources_only_on_the_inside_boundary(self):
+        self.evidence['sources'].extend([dict(self.evidence['sources'][0], id=key, inspected_on=date)
+                                         for key, date in [('also', '25-09-2026'), ('unused', '01-01-2026')]])
+        self.evidence['claims'][0]['source_ids'].append('also')
+        self.write()
+        with patch('scripts.packet.read_json_bytes', wraps=read_json_bytes) as reader:
+            result = inspect_packet(self.path, as_of='26-09-2026', max_age_days=1)
+        self.assertTrue(result['ok'])
+        self.assertEqual(reader.call_count, 3)
+        for date, field in [('25-09-2026', 'stale'), ('27-09-2026', 'future'), ('31-09-2026', 'unknown')]:
+            self.evidence['sources'][1]['inspected_on'] = date
+            result = self.inspect(as_of='26-09-2026', max_age_days=0)
+            self.assert_not_ready(result)
+            self.assertEqual(result['closure']['source_dates'][field], ['also'])
+        for bad in [{'as_of': '26-09-2026'}, {'max_age_days': 1},
+                    {'as_of': '26-09-2026', 'max_age_days': -1}]:
+            with self.assertRaises(ValueError):
+                self.inspect(**bad)
+
     def test_incomplete_required_claims_cannot_receive_receipts(self):
         for status in ['unsupported', 'assumption', 'conflicting']:
             with self.subTest(status=status):

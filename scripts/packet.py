@@ -18,12 +18,14 @@ try:
     )
     from .contracts import violations
     from .evaluate import summarize
+    from .inspect_records import inspection_date
     from .version import add_version_flag
 except ImportError:
     from author import write_new_json
     from check import ROOT, check_document, load_json, parse_json_bytes, read_json_bytes
     from contracts import violations
     from evaluate import summarize
+    from inspect_records import inspection_date
     from version import add_version_flag
 
 MAX_PACKET_BYTES = 4 * 1024 * 1024
@@ -59,14 +61,21 @@ def file_identity(path: Path) -> object:
 
 
 def inspect_closure(packet: dict, records: list[dict], documents: dict,
-                    target_revision: str | None) -> dict:
+                    target_revision: str | None, *, required_claims=None, as_of=None, max_age_days=None) -> dict:
     """Check explicitly selected closure records from the already read snapshots."""
     closure = packet.get('closure')
     failures = []
     if closure is None:
         return {'ready': False, 'requested_revision': target_revision,
                 'failure_count': 1,
-                'failures': ['closure: expected revision requires a v0.2 packet']}
+                'failures': ['closure: expected revision requires a v0.2 packet' if target_revision is not None
+                             else 'closure: requested checks require a v0.2 packet']}
+    extra = {}
+    if required_claims:
+        missing = sorted(set(required_claims) - set(closure['required_claims']))
+        extra['missing_required_claims'] = missing
+        if missing:
+            failures.append('closure.required_claims: missing claims requested by the recipient')
     target = closure['target_revision']
     if not target.strip():
         failures.append('closure: target revision must not be blank')
@@ -101,12 +110,39 @@ def inspect_closure(packet: dict, records: list[dict], documents: dict,
             claim = claims.get(key)
             if claim is None or claim['status'] != 'supported' or closure['target_source'] not in claim['source_ids']:
                 failures.append(f'closure.required_claims: {key} must be supported by the target source')
-    return {'ready': not failures, 'target_revision': target, 'requested_revision': target_revision,
+        if as_of is not None:
+            # Use the same in-memory evidence snapshot as the closure and receipt.
+            reference = inspection_date(as_of)
+            cited = {source_id for key in closure['required_claims'] if key in claims
+                     for source_id in claims[key]['source_ids']}
+            dates = {'stale': [], 'future': [], 'unknown': []}
+            for key in sorted(cited):
+                try:
+                    age = (reference - inspection_date(sources[key]['inspected_on'])).days
+                except ValueError:
+                    dates['unknown'].append(key)
+                    continue
+                if age < 0 or age > max_age_days:
+                    dates['future' if age < 0 else 'stale'].append(key)
+            if any(dates.values()):
+                failures.append('closure.source_dates: expected current dates for all cited sources')
+            extra['source_dates'] = dict(dates, as_of=as_of, max_age_days=max_age_days)
+    return {**extra, 'ready': not failures, 'target_revision': target, 'requested_revision': target_revision,
             'failure_count': len(failures), 'failures': failures[:20],
             'note': 'Closure checks declared support and revision consistency only; they do not inspect artifacts, authenticate review or grant release authority.'}
 
 
-def inspect_packet(path: Path, schema_root: Path = ROOT, *, target_revision: str | None = None) -> dict:
+def inspect_packet(path: Path, schema_root: Path = ROOT, *, target_revision: str | None = None,
+                   required_claims: list[str] | None = None, as_of: str | None = None,
+                   max_age_days: int | None = None) -> dict:
+    if required_claims is not None and (not isinstance(required_claims, list) or not 1 <= len(required_claims) <= 64
+            or any(not isinstance(key, str) or not key.strip() for key in required_claims)
+            or len(set(required_claims)) != len(required_claims)):
+        raise ValueError('supply 1 to 64 distinct claim IDs')
+    if as_of is not None or max_age_days is not None:
+        if not isinstance(as_of, str) or type(max_age_days) is not int or max_age_days < 0:
+            raise ValueError('source review requires a date and nonnegative maximum age')
+        inspection_date(as_of)
     if target_revision is not None and (not isinstance(target_revision, str) or not target_revision.strip()):
         raise ValueError('expected target revision must not be blank')
     raw_index = read_json_bytes(path)
@@ -155,8 +191,9 @@ def inspect_packet(path: Path, schema_root: Path = ROOT, *, target_revision: str
             'task_id': packet['task_id'], 'index_sha256': hashlib.sha256(raw_index).hexdigest(),
             'total_bytes': total, 'records': records,
             'note': 'Packet checks establish record conformance, not task completion, authorization or independent review.'}
-    if 'closure' in packet or target_revision is not None:
-        result['closure'] = inspect_closure(packet, records, documents, target_revision)
+    if 'closure' in packet or target_revision is not None or required_claims or as_of is not None:
+        result['closure'] = inspect_closure(packet, records, documents, target_revision,
+                                            required_claims=required_claims, as_of=as_of, max_age_days=max_age_days)
         result['ok'] = result['ok'] and result['closure']['ready']
     return result
 
@@ -203,12 +240,17 @@ def main() -> int:
     add_version_flag(parser)
     parser.add_argument('file', type=Path)
     parser.add_argument('--target-revision', help='require v0.2 closure for this independently expected revision')
+    parser.add_argument('--require-claim', action='append', metavar='ID',
+                        help='require this claim in v0.2 closure, repeat for distinct claims')
+    parser.add_argument('--as-of', help='review dates of all sources cited by required claims on DD-MM-YYYY')
+    parser.add_argument('--max-age-days', type=int, help='maximum age of cited sources, inclusive, with --as-of')
     output = parser.add_mutually_exclusive_group()
     output.add_argument('--receipt', type=Path, help='write a new exact-byte receipt after all checks pass')
     output.add_argument('--verify-receipt', type=Path, help='compare current checked bytes with a receipt')
     args = parser.parse_args()
     try:
-        result = inspect_packet(args.file, target_revision=args.target_revision)
+        result = inspect_packet(args.file, target_revision=args.target_revision, required_claims=args.require_claim,
+                                as_of=args.as_of, max_age_days=args.max_age_days)
         if args.receipt and result['ok']:
             write_new_json(args.receipt, make_receipt(result))
         if args.verify_receipt:
