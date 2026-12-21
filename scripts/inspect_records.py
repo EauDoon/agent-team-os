@@ -372,7 +372,7 @@ def inspect_audit(report: object, target_revision: str | None = None, *, owner: 
             'note': 'Readiness reflects supplied audit bookkeeping, not independent verification or release authority.'}
 
 
-def compare_audits(before: object, after: object) -> dict:
+def compare_audits(before: object, after: object, *, require_tracked: bool = False) -> dict:
     """Match findings by stable ID and surface the evidence that needs review."""
     # A structurally valid revise/blocked report can be compared. Duplicate
     # finding IDs make correspondence ambiguous even when each row has the right shape.
@@ -386,7 +386,13 @@ def compare_audits(before: object, after: object) -> dict:
         if fields:
             changed.append({'id': key, 'fields': fields, 'previous_disposition': previous[key]['disposition'],
                             'current_disposition': current[key]['disposition']})
-    return {'findings_added': sorted(current.keys() - previous.keys()),
+    tracking = {}
+    if require_tracked:
+        tracking['untracked_findings'] = [
+            {key: row[key] for key in ('id', 'owner', 'severity', 'action')}
+            for row in inspections[0]['remediation_queue'] if row['id'] not in current
+        ]
+    return {**tracking, 'findings_added': sorted(current.keys() - previous.keys()),
             'findings_removed': sorted(previous.keys() - current.keys()),
             'findings_changed': changed,
             'report_fields_changed': sorted(field for field in before if field != 'findings'
@@ -588,6 +594,8 @@ def main() -> int:
     audit_comparison = commands.add_parser('compare-audits', help='compare findings in two local audit reports')
     audit_comparison.add_argument('before', type=Path)
     audit_comparison.add_argument('after', type=Path)
+    audit_comparison.add_argument('--require-tracked', action='store_true',
+                                  help='exit 1 if an earlier remediation item disappeared without a disposition')
     handoff = commands.add_parser('handoff')
     handoff.add_argument('handoff', type=Path)
     handoff.add_argument('response', type=Path)
@@ -648,7 +656,8 @@ def main() -> int:
                                       as_of=args.as_of, max_age_days=args.max_age_days,
                                       required_claims=args.require_claim)
         elif args.command == 'compare-audits':
-            result = compare_audits(load_json(args.before), load_json(args.after))
+            result = compare_audits(load_json(args.before), load_json(args.after),
+                                    require_tracked=args.require_tracked)
         elif args.command == 'audit':
             result = inspect_audit(load_json(args.file), args.target_revision, owner=args.owner)
         elif args.command == 'handoff':
@@ -663,7 +672,7 @@ def main() -> int:
                                         require_closed=args.require_closed)
         else:
             result = inspect_plan(load_json(args.file), args.accepted, blocked=args.blocked, invalidate=args.invalidate)
-        ok = result.get('contract_valid', True)
+        ok = result.get('contract_valid', True) and not result.get('untracked_findings')
         if args.command == 'audit' and args.require_ready:
             ok = result['closure_ready']
         if args.command == 'evidence' and args.require_current:

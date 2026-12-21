@@ -69,3 +69,13 @@ workspaces.
 - Restoring a revision discards the bypassed decisions for this calculation. Restoring before the commitment leaves that anchor off the effective history and all its verdicts indeterminate. Other scenarios and later revisions do not contribute. Revision checks and snapshot digests assume a trusted local workspace and do not authenticate operator testimony.
 
 The report gives counts for met, missed and indeterminate commitments. It assigns no score to missing evidence. Comparing two revisions reads their effective local history and the relevant observation snapshots, so long histories take longer than a single-snapshot forecast.
+
+## Check selected promises
+
+Add `--require-met approval --require-met review` to the revision 11 example.
+Approval met its original date. Review finished one wave late, so the command
+returns 1 and lists `review` in `unmet_commitments`. The complete cohort and
+evidence remain in the report. Indeterminate outcomes also fail the check.
+Repeat the option for distinct outstanding commitments at the anchor revision.
+Unknown and duplicate selections are errors. With no selections the command
+still reports the evidence without enforcing a verdict.
