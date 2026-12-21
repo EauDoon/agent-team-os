@@ -119,10 +119,29 @@ Without the option, v0.2 checks only its own declared target; it cannot recogniz
 a self-consistent old packet as stale. The option is not replay protection for
 the same revision, task identity verification, or authentication. Keep the
 expected revision and receipt in a trusted receiver context. A party able to
-replace both packet and receipt can create a new consistent pair. Source dates,
-artifact contents, natural-language claims, actual reviewer independence, and
-handoff acceptance remain outside this gate. The existing evidence inspector
-provides a separate explicit date review when needed.
+replace both packet and receipt can create a new consistent pair. Artifact
+contents, natural-language claims, actual reviewer independence and
+handoff acceptance remain outside this check.
+
+## Check the recipient's requirements
+
+```sh
+python3 scripts/packet.py packet.json --require-claim empty-title --as-of 20-12-2026 --max-age-days 10
+```
+
+Repeat `--require-claim ID` for up to 64 distinct claims the recipient expects
+in the closure. A claim listed only in the ledger does not count. Look for
+`closure.missing_required_claims` when comparing two handoffs.
+
+Supply both date options to check every source cited by the packet's
+required claims, including secondary citations. The maximum age is inclusive.
+Future, stale and unknown inspection dates fail and appear by source ID in
+`closure.source_dates`. Unused sources do not affect this check.
+
+Either check requires v0.2 and applies to the same snapshot used for the
+receipt. A failure prevents writing a new receipt and also fails verification
+against an otherwise matching receipt. Supply the options again at verification
+time. The receipt itself does not store the recipient's requirements.
 
 The v0.1 receipt format is unchanged: its index digest already preserves every
 closure field. Older packet tools reject the new v0.2 index rather than silently
