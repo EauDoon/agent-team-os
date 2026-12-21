@@ -506,7 +506,8 @@ def plan_scope(brief: dict) -> dict:
 
 
 def inspect_dispatch(plan: object, handoffs: list, accepted: list[str] | None = None, *,
-                     blocked: list[str] | None = None) -> dict:
+                     blocked: list[str] | None = None, require_ready_batch: int | None = None,
+                     recipient_limit: int | None = None) -> dict:
     """Check dispatched handoffs against the approved routing plan.
 
     Each handoff binds to the assignment whose brief it carries exactly. A brief
@@ -515,6 +516,12 @@ def inspect_dispatch(plan: object, handoffs: list, accepted: list[str] | None = 
     its dependencies are accepted or while it is blocked.
     """
     readiness = inspect_plan(plan, accepted, blocked=blocked)
+    batches = readiness['ready_batches']
+    if require_ready_batch is not None and (type(require_ready_batch) is not int or not batches
+                                            or not 1 <= require_ready_batch <= len(batches)):
+        raise RecordError('select an existing ready batch by its one-based number')
+    if recipient_limit is not None and (type(recipient_limit) is not int or recipient_limit < 1):
+        raise RecordError('recipient limit must be a positive integer')
     if not isinstance(handoffs, list) or not handoffs:
         raise RecordError('supply at least one handoff')
     if len(handoffs) > MAX_CONNECTION_MESSAGES:
@@ -581,6 +588,17 @@ def inspect_dispatch(plan: object, handoffs: list, accepted: list[str] | None = 
                                      'message_id': message['message_id'], 'assignment': key})
         report['recipients'] = dict(sorted(recipients.items()))
         report['undispatched_ready'] = [key for key in readiness['ready'] if key not in recipients]
+        if require_ready_batch is not None:
+            selected = batches[require_ready_batch - 1]
+            report['batch_coverage'] = {'batch': require_ready_batch, 'assignments': selected,
+                                        'missing': [key for key in selected if key not in recipients]}
+        if recipient_limit is not None:
+            active = {}
+            for key in sorted(recipients.keys() - accepted_ids):
+                for recipient in recipients[key]:
+                    active.setdefault(recipient, []).append(key)
+            report['recipient_load'] = {'limit': recipient_limit, 'open_assignments': dict(sorted(active.items())),
+                                        'over_limit': sorted(k for k, ids in active.items() if len(ids) > recipient_limit)}
     report['failure_count'] = len(failures)
     report['failures'] = failures[:MAX_CONNECTION_FAILURES]
     report['contract_valid'] = not failures
@@ -662,6 +680,10 @@ def main() -> int:
     dispatch.add_argument('plan', type=Path, help='the approved routing plan')
     dispatch.add_argument('handoffs', type=Path, nargs='+', metavar='HANDOFF',
                           help='connect handoff files (at most 256, 8 MiB in total)')
+    dispatch.add_argument('--require-ready-batch', type=int, metavar='N',
+                          help='require handoffs for every assignment in one numbered ready batch (first is 1)')
+    dispatch.add_argument('--recipient-limit', type=int, metavar='N',
+                          help='limit distinct unaccepted assignments per recipient')
     dispatch.add_argument('--accepted', action='append', default=[],
                           help='an assignment whose output the operator accepted; repeat for each')
     dispatch.add_argument('--blocked', action='append', default=[],
@@ -713,13 +735,17 @@ def main() -> int:
             result = inspect_negotiation(load_json(args.request), args.advertise)
         elif args.command == 'dispatch':
             result = inspect_dispatch(load_json(args.plan), load_records(args.handoffs), args.accepted,
-                                      blocked=args.blocked)
+                                      blocked=args.blocked, require_ready_batch=args.require_ready_batch,
+                                      recipient_limit=args.recipient_limit)
         elif args.command == 'connection':
             result = inspect_connection(load_records(args.messages), args.advertise,
                                         require_closed=args.require_closed)
         else:
             result = inspect_plan(load_json(args.file), args.accepted, blocked=args.blocked, invalidate=args.invalidate)
         ok = result.get('contract_valid', True) and not result.get('untracked_findings')
+        if args.command == 'dispatch':
+            ok = ok and not result.get('batch_coverage', {}).get('missing')
+            ok = ok and not result.get('recipient_load', {}).get('over_limit')
         if args.command == 'audit' and args.require_ready:
             ok = result['closure_ready']
         if args.command == 'evidence' and args.require_current:

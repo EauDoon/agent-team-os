@@ -119,6 +119,39 @@ class DispatchTests(unittest.TestCase):
         conflict = inspect_dispatch(self.plan, [first, changed])
         self.assertEqual(self.failures(conflict), ['message_id was delivered again with different content'])
 
+    def test_ready_batch_uses_current_dependencies_and_budget(self):
+        for row in self.plan['assignments']:
+            row['depends_on'] = []
+        messages = [self.handoff('requirements', 'r', 'a')]
+        result = inspect_dispatch(self.plan, messages, require_ready_batch=1)
+        self.assertTrue(result['contract_valid'])
+        self.assertEqual(result['batch_coverage'], {'batch': 1, 'assignments': ['build', 'requirements'],
+                                                    'missing': ['build']})
+        self.assertEqual(inspect_dispatch(self.plan, messages, require_ready_batch=2)
+                         ['batch_coverage']['missing'], ['review'])
+        result = inspect_dispatch(self.plan, messages, blocked=['review'], require_ready_batch=1)
+        self.assertEqual(result['batch_coverage']['missing'], ['build'])
+        for n in [0, 3, True]:
+            with self.assertRaises(RecordError):
+                inspect_dispatch(self.plan, messages, require_ready_batch=n)
+        del self.plan['budget']
+        with self.assertRaises(RecordError):
+            inspect_dispatch(self.plan, messages, require_ready_batch=1)
+
+    def test_recipient_load_deduplicates_dispatches_and_releases_accepted_assignments(self):
+        self.plan['assignments'][1]['depends_on'] = []
+        a = self.handoff('requirements', 'sam', 'a')
+        b = self.handoff('build', 'sam', 'b')
+        messages = [a, b, b, self.handoff('build', 'sam', 'c')]
+        report = inspect_dispatch(self.plan, messages, recipient_limit=1)
+        self.assertEqual(report['recipient_load'], {'limit': 1, 'open_assignments': {'sam': ['build', 'requirements']},
+                                                     'over_limit': ['sam']})
+        result = inspect_dispatch(self.plan, messages, ['requirements'], recipient_limit=1)
+        self.assertEqual(result['recipient_load']['open_assignments'], {'sam': ['build']})
+        self.assertEqual(result['recipient_load']['over_limit'], [])
+        with self.assertRaises(RecordError):
+            inspect_dispatch(self.plan, messages, recipient_limit=0)
+
     def test_limits(self):
         handoff = self.handoff('requirements', 'analyst-1', 'h1')
         self.assertTrue(inspect_dispatch(self.plan, [handoff] * 256)['contract_valid'])
