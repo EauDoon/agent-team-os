@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Forecast when source dates become stale and check the number of distinct source locations per required claim.
+
 - Rebuild capacity after withdrawing acceptance and compare the work freed by lifting individual holds.
 
 - Check selected original commitments against recorded work and identify lost remediation items across consecutive reports.
