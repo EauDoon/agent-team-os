@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Identify lost passes and unverified checks in paired evaluations and rank tasks by extra tokens and time.
+
 - Check recipient claim requirements and cited source dates in operator packets.
 
 - Check one owner for outstanding work and compare remediation queues across review revisions.
