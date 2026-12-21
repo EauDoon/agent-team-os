@@ -31,6 +31,18 @@ claims and gains. A loss exits 1 even when another claim gains support.
 A wording or source edit alone can still call for review in `recheck_claims`.
 These decisions use the recorded statuses. They cannot verify the underlying sources.
 
+For a decision that relies on a specific unchanged claim, run
+
+```sh
+python3 scripts/inspect_records.py compare-evidence before.json after.json --require-stable-claim support-hours
+```
+
+Repeat the flag for each needed claim. The command exits 1 for a missing,
+unsupported, new or edited claim, or a change to its sources. Look at
+`required_claims` for the recorded status, changed source IDs and next step.
+An unrelated source edit does not stop the decision. Add
+`--fail-on-support-loss` to check losses across the entire ledger as well.
+
 Give every inspected source an ID, locator, revision, and inspection date. A
 locator should identify the relevant section or record, not merely a homepage.
 Record the revision actually inspected. Retain evidence privately where needed;
