@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Report the fewest moves to restore packet order and group invalid records by repair step during receipt checks.
+
 - Identify lost passes and unverified checks in paired evaluations and rank tasks by extra tokens and time.
 
 - Check recipient claim requirements and cited source dates in operator packets.
