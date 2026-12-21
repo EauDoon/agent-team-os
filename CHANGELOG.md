@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Check selected original commitments against recorded work and identify lost remediation items across consecutive reports.
+
 - Preview remaining accepted assignments and the next ready work across routing plan changes.
 
 - Require selected claims and their supporting records to remain stable across ledger revisions.

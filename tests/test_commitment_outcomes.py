@@ -51,6 +51,23 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(self.db.read_bytes(), before)
         return result
 
+    def test_require_met_checks_only_selected_original_commitments(self):
+        args = ('commitment-outcomes', '--commitment-revision', 7, '--revision')
+        self.assertEqual(self.call(*args, 7, '--require-met', 'approval', ok=False)['unmet_commitments'],
+                         ['approval'])
+        self.edit(7, 'deadline', 'review', 6)
+        self.edit(8, 'clear-deadline', 'build')
+        self.edit(9, 'accept', 'criteria')
+        self.edit(10, 'observe', ROOT / 'examples/commitment-progress.json')
+        before = self.db.read_bytes()
+        checked = self.call(*args, 11, '--require-met', 'review', '--require-met', 'build', ok=False)
+        self.assertEqual(checked['unmet_commitments'], ['review'])
+        self.assertEqual(checked['assignments']['review']['late_by_min'], 1)
+        self.assertEqual(self.call(*args, 11, '--require-met', 'build')['unmet_commitments'], [])
+        self.call(*args, 11, '--require-met', 'criteria', ok=False)
+        self.call(*args, 11, '--require-met', 'build', '--require-met', 'build', ok=False)
+        self.assertEqual(self.db.read_bytes(), before)
+
     def test_guide_actuals_corrections_and_clean_restore(self):
         self.edit(7, 'deadline', 'review', 6)
         self.edit(8, 'clear-deadline', 'build')

@@ -1081,6 +1081,14 @@ def run(args):
                     raise RecordError('comparison must be between the commitment and evidence revisions')
                 earlier = grade(*load(db, name, args.since_revision))
                 result['comparison'] = compare_outcomes(earlier, result)
+            if args.require_met:
+                tasks = set(args.require_met)
+                if len(tasks) != len(args.require_met) or not tasks <= result['assignments'].keys():
+                    raise RecordError('require distinct outstanding assignments from the commitment revision')
+                result['required_commitments'] = sorted(tasks)
+                result['unmet_commitments'] = [
+                    key for key in sorted(tasks) if result['assignments'][key]['verdict'] != 'met'
+                ]
             return result
         if args.command == 'review-fork':
             return review_fork(db, args, revision, state)
@@ -1359,6 +1367,8 @@ def parser():
     effort_cases.arguments(sub['effort-case'])
     sub['effort-reconciliation'].add_argument('--revision', type=int, required=True, help='evidence revision')
     sub['effort-reconciliation'].add_argument('--calendar-revision', type=int, required=True)
+    sub['commitment-outcomes'].add_argument('--require-met', action='append', default=[], metavar='ID',
+                                              help='require recorded work to prove this commitment met (repeatable)')
     sub['commitment-outcomes'].add_argument('--since-revision', type=int,
                                              help='compare the same commitments at an earlier evidence revision')
     sub['commitment-outcomes'].add_argument('--commitment-revision', type=int, required=True)
@@ -1473,8 +1483,9 @@ def main():
     except (ValueError, OSError, sqlite3.Error, KeyError, TypeError, RecursionError):
         print(json.dumps({'ok': False, 'reason': 'workspace or input is invalid, busy, or unreadable'}))
         return 1
-    print(json.dumps({'ok': True, **output}, ensure_ascii=True, sort_keys=True))
-    return 0
+    ok = not output.get('unmet_commitments')
+    print(json.dumps({'ok': ok, **output}, ensure_ascii=True, sort_keys=True))
+    return 0 if ok else 1
 
 
 if __name__ == '__main__':

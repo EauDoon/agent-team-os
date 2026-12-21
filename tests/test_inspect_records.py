@@ -424,6 +424,17 @@ class InspectionTests(unittest.TestCase):
             self.assertEqual(delta['findings_changed'][0]['fields'], ['disposition', 'owner'])
             self.assertEqual(inspect('compare-audits', str(after), str(original))[1]['inspection']['findings_removed'],
                              ['new-risk'])
+            code, tracked = inspect('compare-audits', str(after), str(original), '--require-tracked')
+            self.assertEqual(code, 1)
+            self.assertEqual(tracked['inspection']['untracked_findings'], [
+                dict(id='new-risk', owner='analyst', severity='material', action='address-finding')])
+            self.assertEqual(inspect('compare-audits', str(after), str(after), '--require-tracked')[0], 0)
+            report['findings'][1]['disposition'] = 'resolved'
+            after.write_text(json.dumps(report))
+            self.assertEqual(inspect('compare-audits', str(after), str(original), '--require-tracked')[0], 0)
+            report['findings'][1]['checked_revision'] = 'older'
+            after.write_text(json.dumps(report))
+            self.assertEqual(inspect('compare-audits', str(after), str(original), '--require-tracked')[0], 1)
             report['findings'].append(report['findings'][0])
             after.write_text(json.dumps(report))
             self.assertEqual(inspect('compare-audits', str(original), str(after))[0], 1)
