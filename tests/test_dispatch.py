@@ -152,6 +152,31 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(RecordError):
             inspect_dispatch(self.plan, messages, recipient_limit=0)
 
+    def test_dispatch_schedule_balances_both_limits_and_preserves_overload(self):
+        for row in self.plan['assignments']:
+            row['depends_on'] = []
+        a = self.handoff('requirements', 'sam', 'a')
+        b = self.handoff('build', 'sam', 'b')
+        c = self.handoff('review', 'zoe', 'c')
+        messages = [a, b, c, a, self.handoff('build', 'sam', 'd')]
+        def model(*args, **kwargs):
+            return inspect_dispatch(self.plan, *args, schedule=True, recipient_limit=1, **kwargs)
+        result = model(messages)
+        self.assertEqual(result['recipient_load']['over_limit'], ['sam'])
+        self.assertEqual(result['dispatch_schedule'], {
+            'max_parallel': 2, 'recipient_limit': 1, 'waves': [['build', 'review'], ['requirements']]})
+        self.assertEqual(model(messages[::-1])['dispatch_schedule'], result['dispatch_schedule'])
+        self.assertEqual(model(messages, ['requirements'])['dispatch_schedule']['waves'], [['build', 'review']])
+        self.assertEqual(model([a], ['requirements'])['dispatch_schedule']['waves'], [])
+        same_owner = [a, b, self.handoff('review', 'sam', 'e')]
+        self.assertEqual(len(model(same_owner)['dispatch_schedule']['waves']), 3)
+        self.assertNotIn('dispatch_schedule', model(messages + [self.handoff('build', 'zoe', 'f')]))
+        with self.assertRaises(RecordError):
+            inspect_dispatch(self.plan, messages, schedule=True)
+        del self.plan['budget']
+        with self.assertRaises(RecordError):
+            model(messages)
+
     def test_limits(self):
         handoff = self.handoff('requirements', 'analyst-1', 'h1')
         self.assertTrue(inspect_dispatch(self.plan, [handoff] * 256)['contract_valid'])
