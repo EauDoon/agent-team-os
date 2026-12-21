@@ -239,7 +239,8 @@ def inspection_date(value: str):
 
 def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *,
                      as_of: str | None = None, max_age_days: int | None = None,
-                     required_claims: list[str] | None = None) -> dict:
+                     required_claims: list[str] | None = None, min_locators: int | None = None,
+                     expiring_within: int | None = None) -> dict:
     require_record('evidence', ledger)
     changed_sources = [] if changed_sources is None else changed_sources
     sources = {source['id']: source for source in ledger['sources']}
@@ -247,6 +248,11 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
         raise RecordError('changed source IDs must be unique strings')
     if not set(changed_sources) <= sources.keys():
         raise RecordError('unknown changed source')
+    if min_locators is not None and (type(min_locators) is not int or min_locators < 1 or not required_claims):
+        raise RecordError('a positive locator minimum requires selected claims')
+    if expiring_within is not None and (type(expiring_within) is not int or expiring_within < 1 or as_of is None):
+        raise RecordError('forecasting requires a positive horizon and a dated inspection')
+    forecast = []
     freshness = None
     review_sources = set(changed_sources)
     if as_of is not None or max_age_days is not None:
@@ -265,6 +271,11 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
             if age < 0 or age > max_age_days:
                 freshness['future_sources' if age < 0 else 'stale_sources'].append(key)
                 review_sources.add(key)
+            elif expiring_within is not None:
+                # A source is still current at the age limit.
+                remaining = max_age_days + 1 - age
+                if remaining <= expiring_within:
+                    forecast.append((remaining, key))
     required_claims = [] if required_claims is None else required_claims
     selected = {claim['id']: claim for claim in ledger['claims']}
     if (any(not isinstance(key, str) or key not in selected for key in required_claims)
@@ -277,6 +288,11 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
         ready = claim['status'] == 'supported' and bool(claim['source_ids']) and not flagged
         decisions.append({'id': key, 'status': claim['status'], 'ready': ready, 'review_sources': flagged,
                           'next_step': claim['next_step']})
+        if min_locators is not None:
+            locators = {sources[source]['locator'].strip() for source in claim['source_ids']}
+            locators.discard('')
+            decisions[-1].update(min_locators=min_locators, distinct_locators=len(locators),
+                                 ready=ready and len(locators) >= min_locators)
     references = {key: [] for key in sources}
     affected = []
     unresolved = []
@@ -293,6 +309,10 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
             unresolved.append({'id': claim['id'], 'status': claim['status'], 'next_step': claim['next_step']})
         if claim['status'] == 'assumption':
             assumptions.append(claim['id'])
+    if expiring_within is not None:
+        freshness['expiring_sources'] = [
+            {'id': source, 'days_until_stale': days, 'claim_ids': references[source]}
+            for days, source in sorted(forecast)]
     return {**({'required_claims': decisions} if decisions else {}),
             'source_claims': dict(sorted(references.items())), 'affected_claims': affected,
             'freshness': freshness,
@@ -605,6 +625,10 @@ def main() -> int:
                           help='require this claim to have recorded support and no flagged sources, repeat for each')
     evidence.add_argument('--require-current', action='store_true',
                           help='exit 1 unless there is at least one source and every recorded date is current')
+    evidence.add_argument('--min-locators', type=int, metavar='N',
+                          help='require N distinct source locators for each selected claim')
+    evidence.add_argument('--expiring-within', type=int, metavar='DAYS',
+                          help='list currently dated sources that become stale within this many days')
     evidence.add_argument('--as-of')
     evidence.add_argument('--max-age-days', type=int)
     audit = commands.add_parser('audit')
@@ -676,7 +700,8 @@ def main() -> int:
                 raise RecordError('requiring current evidence needs an explicit date and maximum age')
             result = inspect_evidence(load_json(args.file), args.changed_source,
                                       as_of=args.as_of, max_age_days=args.max_age_days,
-                                      required_claims=args.require_claim)
+                                      required_claims=args.require_claim, min_locators=args.min_locators,
+                                      expiring_within=args.expiring_within)
         elif args.command == 'compare-audits':
             result = compare_audits(load_json(args.before), load_json(args.after),
                                     require_tracked=args.require_tracked)
