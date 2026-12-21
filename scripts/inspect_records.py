@@ -460,13 +460,26 @@ def compare_audits(before: object, after: object, *, require_tracked: bool = Fal
         if fields:
             changed.append({'id': key, 'fields': fields, 'previous_disposition': previous[key]['disposition'],
                             'current_disposition': current[key]['disposition']})
+    # A target revision can reopen work even when the finding row is unchanged.
+    earlier, later = ({row['id']: row for row in review['remediation_queue']} for review in inspections)
+    def task(row):
+        return {key: row[key] for key in ('id', 'owner', 'severity', 'action')}
+
+    queue_changes = {
+        'entered': [task(row) for key, row in later.items() if key not in earlier],
+        'left': [dict(task(row), disposition=current[key]['disposition'] if key in current else None)
+                 for key, row in earlier.items() if key not in later],
+        'updated': [{'before': task(earlier[key]), 'after': task(row)} for key, row in later.items()
+                    if key in earlier and task(earlier[key]) != task(row)],
+    }
     tracking = {}
     if require_tracked:
         tracking['untracked_findings'] = [
             {key: row[key] for key in ('id', 'owner', 'severity', 'action')}
             for row in inspections[0]['remediation_queue'] if row['id'] not in current
         ]
-    return {**tracking, 'findings_added': sorted(current.keys() - previous.keys()),
+    return {**tracking, 'remediation_changes': queue_changes,
+            'findings_added': sorted(current.keys() - previous.keys()),
             'findings_removed': sorted(previous.keys() - current.keys()),
             'findings_changed': changed,
             'report_fields_changed': sorted(field for field in before if field != 'findings'
@@ -694,6 +707,8 @@ def main() -> int:
     audit.add_argument('file', type=Path)
     audit.add_argument('--target-revision')
     audit.add_argument('--owner')
+    audit.add_argument('--require-clear', action='store_true',
+                       help='exit 1 if the selected owner still has remediation work')
     audit.add_argument('--require-ready', action='store_true', help='exit 1 unless the full report is closure-ready')
     audit_comparison = commands.add_parser('compare-audits', help='compare findings in two local audit reports')
     audit_comparison.add_argument('before', type=Path)
@@ -773,6 +788,8 @@ def main() -> int:
             result = compare_audits(load_json(args.before), load_json(args.after),
                                     require_tracked=args.require_tracked)
         elif args.command == 'audit':
+            if args.require_clear and args.owner is None:
+                raise RecordError('checking personal remediation requires an owner')
             result = inspect_audit(load_json(args.file), args.target_revision, owner=args.owner)
         elif args.command == 'handoff':
             result = inspect_handoff(load_json(args.handoff), load_json(args.response))
@@ -791,8 +808,11 @@ def main() -> int:
         if args.command == 'dispatch':
             ok = ok and not result.get('batch_coverage', {}).get('missing')
             ok = ok and not result.get('recipient_load', {}).get('over_limit')
-        if args.command == 'audit' and args.require_ready:
-            ok = result['closure_ready']
+        if args.command == 'audit':
+            if args.require_clear:
+                ok = ok and not result['remediation_queue']
+            if args.require_ready:
+                ok = ok and result['closure_ready']
         if args.command == 'evidence' and args.require_current:
             freshness = result['freshness']
             ok = bool(result['source_claims']) and not any(freshness[k] for k in
