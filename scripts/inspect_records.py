@@ -164,6 +164,20 @@ def inspect_capacity(plan: object, *, accepted=None, blocked=None, workers=None,
                 if deps[n] <= accepted_ids:
                     row['immediately_ready'].append(n)
         extra['release_impact'] = releases
+        if focus is not None:
+            # Every held ancestor must be released for this output. Replay
+            # once with all other holds intact and the effective acceptances.
+            release = blockers.intersection(ancestors[focus] | {focus})
+            keep = sorted(blockers - release)
+            replay = inspect_capacity(plan, accepted=sorted(accepted_ids), blocked=keep, workers=workers)
+            schedule_after = replay['schedule']
+            extra['focus_release'] = {
+                'release': sorted(release), 'keep': keep,
+                'returns_to_scope': sorted(held.difference(replay['held'])),
+                'schedule': schedule_after,
+                'focus_wave': next((wave for wave, batch in enumerate(schedule_after, 1)
+                                    if focus in batch), 0),
+            }
     return {**extra, 'model': 'unit-wave/v1', 'scope': 'unaccepted, unheld work; no jobs started',
             'held': sorted(held), 'remaining_in_scope': len(active),
             'completes_all_unaccepted': not held, 'requested_workers': workers,
@@ -715,6 +729,8 @@ def main() -> int:
                             help='trace changed assignments and plan fields behind the recheck queue')
     comparison.add_argument('--capacity-impact', action='store_true',
                             help='compare remaining unit-wave schedules after carrying unaffected work')
+    comparison.add_argument('--max-task-delay', type=int, metavar='WAVES',
+                            help='exit 1 if a surviving assignment finishes more than this many waves later')
     comparison.add_argument('--accepted', action='append', default=[], metavar='ID',
                             help='carry forward an acceptance from the earlier plan only if unaffected')
     evidence_comparison = commands.add_parser('compare-evidence')
@@ -797,8 +813,22 @@ def main() -> int:
                 result['reopened_acceptances'] = sorted(reopened)
                 carried = accepted - removed - reopened
                 result['current_plan'] = inspect_plan(after, sorted(carried))
-            if args.capacity_impact:
-                result['capacity_impact'] = capacity_impact(before, after, accepted, carried)
+            if args.capacity_impact or args.max_task_delay is not None:
+                impact = capacity_impact(before, after, accepted, carried)
+                result['capacity_impact'] = impact
+            if args.max_task_delay is not None:
+                if args.max_task_delay < 0:
+                    raise RecordError('maximum task delay must be nonnegative')
+                # An accepted output was available at wave zero. A new
+                # assignment has no earlier delivery to measure against.
+                previous = {**dict.fromkeys(accepted, 0), **impact['before']['finish_wave']}
+                current = impact['after']['finish_wave']
+                result['max_task_delay'] = args.max_task_delay
+                result['task_delays'] = [
+                    {'id': key, 'before': previous[key], 'after': current[key],
+                     'delay': current[key] - previous[key]}
+                    for key in sorted(previous.keys() & current.keys())
+                    if current[key] - previous[key] > args.max_task_delay]
         elif args.command == 'capacity':
             result = inspect_capacity(load_json(args.file), accepted=args.accepted, blocked=args.blocked,
                                       workers=args.workers, focus=args.focus,
@@ -844,6 +874,8 @@ def main() -> int:
         else:
             result = inspect_plan(load_json(args.file), args.accepted, blocked=args.blocked, invalidate=args.invalidate)
         ok = result.get('contract_valid', True) and not result.get('untracked_findings')
+        if args.command == 'compare-plans':
+            ok = ok and not result.get('task_delays')
         if args.command == 'dispatch':
             ok = ok and not result.get('batch_coverage', {}).get('missing')
             ok = ok and not result.get('recipient_load', {}).get('over_limit')

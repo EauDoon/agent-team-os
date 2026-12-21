@@ -262,6 +262,14 @@ report identifies entries and departures, gives both finish waves and
 shows the signed shifts for tasks present in both schedules. Positive
 shifts mean later completion. A forecast does not start any work.
 
+Use `compare-plans old.json new.json --max-task-delay 0` to catch an
+individual output moving later even if the overall finish stays the same.
+The command includes the capacity comparison. It exits 1 and lists the
+before and after waves in `task_delays` when a surviving assignment exceeds
+the nonnegative tolerance. A delay exactly at the limit passes. A reopened
+acceptance starts from wave zero. Added or removed assignments have no
+paired finish and remain visible in the plan comparison.
+
 ## Trace changed evidence to affected claims
 
 ```sh
@@ -417,3 +425,10 @@ for all tasks freed from holds, including those still waiting for prerequisites.
 `immediately_ready` includes only those whose dependencies are already
 accepted, before applying a worker limit. The original schedule stays intact.
 Neither command changes the plan or dispatches work.
+
+Add `--focus review` to the second command to see which holds must lift
+together. The `focus_release` report names the holds on that assignment and
+its prerequisites, keeps unrelated holds in place and replays the schedule
+with the same worker setting. In this example both holds must lift for
+review to finish in wave three. Wave zero means the output was accepted.
+The replay predicts a feasible schedule under the unit-wave model.

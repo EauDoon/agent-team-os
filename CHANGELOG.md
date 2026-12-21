@@ -13,6 +13,9 @@ identifies the package built from that revision.
 
 ### Added
 
+- Replay the combination of holds that blocks one assignment. Compare individual finish times against a delay tolerance across plan revisions.
+- Check evidence through a handoff date and report when supported claims lose the required number of distinct locations.
+
 - Report the fewest moves to restore packet order and group invalid records by repair step during receipt checks.
 
 - Identify lost passes and unverified checks in paired evaluations and rank tasks by extra tokens and time.
