@@ -317,3 +317,13 @@ assignment. Budget headroom assumes one unit per original assignment after the
 review reserve. Specifying more workers than the declared cap only models a
 counterfactual and is flagged. Work is modeled in equal waves, not hours;
 different durations, human availability and exhausted retry budgets are unknown.
+
+## Keep earlier remediation work in view
+
+Run `python3 scripts/inspect_records.py compare-audits previous.json current.json --require-tracked`
+to find work that disappeared between reviews. Each earlier queue item must
+still have a finding with the same ID, even if the owner or disposition changed.
+Missing items return exit 1 with the previous owner, severity and action in
+`untracked_findings`. The queue includes stale resolutions. A formerly resolved
+item with current evidence can disappear without failing this check.
+Use `audit --require-ready` separately to check current closure.
