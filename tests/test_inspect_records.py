@@ -225,6 +225,35 @@ class InspectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inspect_evidence(ledger, required_claims=bad)
 
+    def test_compare_carries_only_unaffected_prior_acceptances(self):
+        earlier = ROOT / 'templates/routing-plan.json'
+        plan = json.loads(earlier.read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            after = Path(directory) / 'current.json'
+
+            def run(*accepted):
+                after.write_text(json.dumps(plan), encoding='utf-8')
+                command = [sys.executable, str(ROOT / 'scripts/inspect_records.py'), 'compare-plans', earlier, after]
+                for key in accepted:
+                    command.extend(['--accepted', key])
+                proc = subprocess.run(command, text=True, capture_output=True)
+                return json.loads(proc.stdout)
+
+            keys = ('requirements', 'build', 'review')
+            self.assertNotIn('current_plan', run()['inspection'])
+            self.assertEqual(run(*keys)['inspection']['current_plan']['ready'], [])
+            self.assertFalse(run('build')['ok'])
+            self.assertFalse(run('requirements', 'requirements')['ok'])
+            plan['assignments'][1]['brief']['task'] = 'Rebuild with the revised inputs.'
+            result = run(*keys)['inspection']
+            self.assertEqual(result['current_plan']['accepted'], ['requirements'])
+            self.assertEqual(result['current_plan']['ready'], ['build'])
+            self.assertEqual(result['reopened_acceptances'], ['build', 'review'])
+            plan['assignments'][-1]['id'] = 'new-review'
+            self.assertEqual(run(*keys)['inspection']['removed_acceptances'], ['review'])
+            plan['objective'] = 'Revised objective.'
+            self.assertEqual(run(*keys)['inspection']['current_plan']['accepted'], [])
+
     def test_gate_selected_claims_against_the_previous_ledger(self):
         with tempfile.TemporaryDirectory() as directory:
             previous = Path(directory) / 'before.json'

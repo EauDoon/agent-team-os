@@ -562,6 +562,8 @@ def main() -> int:
     comparison = commands.add_parser('compare-plans')
     comparison.add_argument('before', type=Path)
     comparison.add_argument('after', type=Path)
+    comparison.add_argument('--accepted', action='append', default=[], metavar='ID',
+                            help='carry forward an acceptance from the earlier plan only if unaffected')
     evidence_comparison = commands.add_parser('compare-evidence')
     evidence_comparison.add_argument('before', type=Path)
     evidence_comparison.add_argument('after', type=Path)
@@ -614,7 +616,16 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.command == 'compare-plans':
-            result = compare_plans(load_json(args.before), load_json(args.after))
+            before, after = load_json(args.before), load_json(args.after)
+            result = compare_plans(before, after)
+            if args.accepted:
+                previous = inspect_plan(before, args.accepted)
+                accepted = set(previous['accepted'])
+                removed = accepted.intersection(result['assignments_removed'])
+                reopened = accepted.intersection(result['recheck_assignments'])
+                result['removed_acceptances'] = sorted(removed)
+                result['reopened_acceptances'] = sorted(reopened)
+                result['current_plan'] = inspect_plan(after, sorted(accepted - removed - reopened))
         elif args.command == 'capacity':
             result = inspect_capacity(load_json(args.file), accepted=args.accepted, blocked=args.blocked,
                                       workers=args.workers, focus=args.focus)

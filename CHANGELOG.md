@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Preview remaining accepted assignments and the next ready work across routing plan changes.
+
 - Require selected claims and their supporting records to remain stable across ledger revisions.
 
 - Find the smallest groups of due dates to renegotiate or the least common shift while protecting named deadlines.
