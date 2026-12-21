@@ -49,6 +49,39 @@ class CapacityTests(unittest.TestCase):
             with self.assertRaises(RecordError):
                 inspect_capacity(plan(),**kwargs)
 
+    def test_invalidation_rebuilds_capacity_under_remaining_holds(self):
+        result = inspect_capacity(plan(), accepted=list('abcde'), invalidate=['b'], blocked=['d'])
+        self.assertEqual(result['invalidated'], ['b', 'd'])
+        self.assertEqual(result['schedule'], [['b']])
+        self.assertEqual(result['held'], ['d'])
+        self.assertEqual(result['role_load'], {'Analyst': ['b']})
+        self.assertEqual(result['critical_path'], ['b'])
+        with self.assertRaises(RecordError):
+            inspect_capacity(plan(), accepted=['a'], invalidate=['b'])
+
+    def test_individual_release_matches_independent_schedule_replays(self):
+        for blocked in (['a', 'c'], ['b', 'c'], ['b'], []):
+            result = inspect_capacity(plan(), blocked=blocked, release_impact=True)
+            self.assertEqual(set(result['release_impact']), set(blocked))
+            for key, row in result['release_impact'].items():
+                other = [item for item in blocked if item != key]
+                actual = inspect_capacity(plan(), blocked=other)
+                freed = set(result['held']) - set(actual['held'])
+                self.assertEqual(row['returns_to_scope'], sorted(freed))
+                first_wave = set(actual['schedule'][0]) if actual['schedule'] else set()
+                self.assertEqual(row['immediately_ready'], sorted(freed & first_wave))
+
+    def test_capacity_cli_reopens_and_distinguishes_overlapping_holds(self):
+        cmd = [sys.executable, 'scripts/inspect_records.py', 'capacity', 'templates/routing-plan.json',
+               '--accepted', 'requirements', '--accepted', 'build', '--invalidate', 'requirements',
+               '--blocked', 'requirements', '--blocked', 'build', '--release-impact']
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True)
+        row = json.loads(result.stdout)['inspection']
+        self.assertEqual(row['invalidated'], ['build', 'requirements'])
+        self.assertEqual(row['schedule'], [])
+        self.assertEqual(row['release_impact']['build']['returns_to_scope'], [])
+        self.assertEqual(row['release_impact']['requirements']['immediately_ready'], ['requirements'])
+
     def test_packaged_entry_and_cap_warning(self):
         cmd=[sys.executable,'scripts/inspect_records.py','capacity','templates/routing-plan.json','--workers','3']
         r=subprocess.run(cmd,cwd=ROOT,capture_output=True,text=True)
