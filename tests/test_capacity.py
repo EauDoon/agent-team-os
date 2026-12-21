@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from scripts.inspect_records import compare_plans, inspect_capacity
@@ -89,6 +90,45 @@ class CapacityTests(unittest.TestCase):
         row=json.loads(r.stdout)['inspection']
         self.assertTrue(row['above_declared_cap'])
         self.assertEqual(row['budget_assumption']['headroom_if_one_unit_each'],3)
+
+    def test_recheck_causes_follow_both_graphs_and_distinguish_global_edits(self):
+        source = plan()
+        edited = copy.deepcopy(source)
+        edited['assignments'][0]['brief']['task'] = 'Reconcile the requirements.'
+        edited['assignments'][2]['depends_on'] = []
+        edited['assignments'][3]['depends_on'] = ['c']
+        edited['assignments'] = [item for item in edited['assignments'] if item['id'] != 'b']
+        causes = compare_plans(source, edited, explain_rechecks=True)['recheck_causes']
+        self.assertEqual(causes['assignments'], {'a': ['a'], 'c': ['a', 'c'], 'd': ['a', 'b', 'c', 'd']})
+        self.assertEqual(causes['plan_fields'], [])
+        edited['objective'] = 'Review the revised plan.'
+        causes = compare_plans(source, edited, explain_rechecks=True)['recheck_causes']
+        self.assertEqual(causes['plan_fields'], ['objective'])
+        self.assertEqual(causes['assignments']['e'], [])
+
+    def test_capacity_impact_reopens_affected_work_and_preserves_other_acceptances(self):
+        source = plan()
+        edited = copy.deepcopy(source)
+        edited['assignments'][1]['brief']['task'] = 'Review the changed data.'
+        with tempfile.TemporaryDirectory() as directory:
+            left, right = [Path(directory) / name for name in ('before', 'after')]
+            left.write_text(json.dumps(source), encoding='utf-8')
+            right.write_text(json.dumps(edited), encoding='utf-8')
+            args = [sys.executable, 'scripts/inspect_records.py', 'compare-plans', str(left), str(right),
+                    '--accepted', 'a', '--accepted', 'b', '--accepted', 'c', '--accepted', 'e',
+                    '--capacity-impact', '--explain-rechecks']
+            output = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, check=True)
+            report = json.loads(output.stdout)['inspection']
+            self.assertEqual(report['current_plan']['accepted'], ['a', 'c', 'e'])
+            impact = report['capacity_impact']
+            self.assertEqual(impact['before']['finish_wave'], {'d': 1})
+            self.assertEqual(impact['after']['finish_wave'], {'b': 1, 'd': 2})
+            self.assertEqual(impact['entered_schedule'], ['b'])
+            self.assertEqual(impact['finish_changes'], {'d': 1})
+            self.assertEqual(impact['change_waves'], 1)
+            self.assertEqual(report['recheck_causes']['assignments']['d'], ['b'])
+            self.assertEqual(json.loads(left.read_bytes()), source)
+            self.assertEqual(json.loads(right.read_bytes()), edited)
 
     def test_wire_marker_alone_is_not_a_scope_change(self):
         p=plan(); revised=copy.deepcopy(p)
