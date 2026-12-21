@@ -567,6 +567,8 @@ def main() -> int:
     evidence_comparison.add_argument('after', type=Path)
     evidence_comparison.add_argument('--fail-on-support-loss', action='store_true',
                                      help='exit 1 if a previously supported claim was removed or lost support')
+    evidence_comparison.add_argument('--require-stable-claim', action='append', default=[], metavar='ID',
+                                     help='require this supported claim and its sources to be unchanged')
     evidence = commands.add_parser('evidence')
     evidence.add_argument('file', type=Path)
     evidence.add_argument('--changed-source', action='append', default=[])
@@ -617,8 +619,17 @@ def main() -> int:
             result = inspect_capacity(load_json(args.file), accepted=args.accepted, blocked=args.blocked,
                                       workers=args.workers, focus=args.focus)
         elif args.command == 'compare-evidence':
-            result = compare_evidence(load_json(args.before), load_json(args.after),
-                                      include_support=args.fail_on_support_loss)
+            before, after = load_json(args.before), load_json(args.after)
+            result = compare_evidence(before, after, include_support=args.fail_on_support_loss)
+            if args.require_stable_claim:
+                inspection = inspect_evidence(after, result['sources_changed'] + result['sources_added'],
+                                              required_claims=args.require_stable_claim)
+                recheck = set(result['recheck_claims'])
+                result['required_claims'] = [
+                    {**row, 'needs_recheck': row['id'] in recheck,
+                     'ready': row['ready'] and row['id'] not in recheck}
+                    for row in inspection['required_claims']
+                ]
         elif args.command == 'evidence':
             if args.require_current and (args.as_of is None or args.max_age_days is None):
                 raise RecordError('requiring current evidence needs an explicit date and maximum age')
@@ -649,11 +660,11 @@ def main() -> int:
             ok = bool(result['source_claims']) and not any(freshness[k] for k in
                         ('stale_sources', 'future_sources', 'unknown_date_sources'))
             result['all_source_dates_current'] = ok
-        if args.command == 'evidence' and args.require_claim:
+        if 'required_claims' in result:
             ok = ok and all(row['ready'] for row in result['required_claims'])
         if args.command == 'compare-evidence' and args.fail_on_support_loss:
             changes = result['support_changes']
-            ok = not changes['removed'] and not changes['downgraded']
+            ok = ok and not changes['removed'] and not changes['downgraded']
         rendered = json.dumps({'ok': ok, 'inspection': result}, indent=2, allow_nan=False)
     except RecordError as exc:
         # A named rule failed. The reason and masked diagnostics are fixed text.
