@@ -508,6 +508,24 @@ class InspectionTests(unittest.TestCase):
             after.write_text(json.dumps(report))
             self.assertEqual(inspect('compare-audits', str(original), str(after))[0], 1)
 
+    def test_reopened_resolution_checks_the_revision_and_excludes_new_work(self):
+        original = json.loads((ROOT / 'templates/audit-closure.json').read_text())
+        row = original['findings'][0]
+        original.update(recommendation='revise', findings=[
+            row, dict(row, id='waiting', disposition='open'), dict(row, id='risk', disposition='accepted_risk')])
+        revised = dict(original, target_revision='r3', findings=[
+            row, dict(row, id='risk', disposition='open'), dict(row, id='new', disposition='open')])
+        delta = compare_audits(original, revised, require_tracked=True, fail_on_reopen=True)
+        self.assertEqual(delta['reopened_findings'], [
+            dict(id=row['id'], severity=row['severity'], owner=row['owner'], action='recheck-current-revision')])
+        self.assertEqual([r['id'] for r in delta['untracked_findings']], ['waiting'])
+        self.assertEqual(compare_audits(revised, revised, fail_on_reopen=True)['reopened_findings'], [])
+        revised['findings'][0] = dict(row, disposition='open', owner='reader')
+        reopened = compare_audits(original, revised, fail_on_reopen=True)['reopened_findings']
+        self.assertEqual([(r['owner'], r['action']) for r in reopened], [('reader', 'address-finding')])
+        revised['findings'][0] = dict(row, checked_revision='r3')
+        self.assertEqual(compare_audits(original, revised, fail_on_reopen=True)['reopened_findings'], [])
+
     def test_compare_audit_queues_when_snapshot_or_ownership_changes(self):
         a = json.loads((ROOT / 'templates/audit-closure.json').read_text())
         row = a['findings'][0]
