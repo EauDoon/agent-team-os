@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Trace plan rechecks to upstream edits and forecast how a revision changes the remaining schedule.
+
 - Check dispatch coverage for a ready batch and limit each recipient's open assignments.
 
 - Forecast when source dates become stale and check the number of distinct source locations per required claim.
