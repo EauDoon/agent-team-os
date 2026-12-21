@@ -183,7 +183,41 @@ def inspect_capacity(plan: object, *, accepted=None, blocked=None, workers=None,
             'note': 'One wave per assignment; schedules are illustrative, not time estimates, proofs of optimality, or authorization.'}
 
 
-def compare_plans(before: object, after: object) -> dict:
+def recheck_causes(old, new, affected, seeds, global_changes):
+    """Trace edits through both snapshots, including dependencies since removed."""
+    def upstream(assignments, key):
+        seen = set()
+        pending = [key] if key in assignments else []
+        while pending:
+            item = pending.pop()
+            if item not in seen:
+                seen.add(item)
+                pending.extend(assignments[item]['depends_on'])
+        return seen & seeds
+
+    return {'plan_fields': sorted(global_changes),
+            'assignments': {key: sorted(upstream(old, key) | upstream(new, key)) for key in sorted(affected)}}
+
+
+def capacity_impact(before, after, accepted, carried):
+    """Compare the two remaining schedules using each plan's own parallel budget."""
+    def forecast(plan, done):
+        model = inspect_capacity(plan, accepted=sorted(done))
+        positions = {key: wave for wave, batch in enumerate(model['schedule'], 1) for key in batch}
+        return {'waves': len(model['schedule']), 'cap_used': model['cap_used'], 'finish_wave': positions}
+
+    previous = forecast(before, accepted)
+    current = forecast(after, carried)
+    earlier, later = previous['finish_wave'], current['finish_wave']
+    return {'before': previous, 'after': current, 'change_waves': current['waves'] - previous['waves'],
+            'entered_schedule': sorted(later.keys() - earlier.keys()),
+            'left_schedule': sorted(earlier.keys() - later.keys()),
+            'finish_changes': {key: later[key] - earlier[key] for key in sorted(earlier.keys() & later.keys())
+                               if later[key] != earlier[key]},
+            'note': 'Unit-wave forecast only. The estimate does not authorize or start work.'}
+
+
+def compare_plans(before: object, after: object, *, explain_rechecks=False) -> dict:
     require_record('plan', before)
     require_record('plan', after)
     old = {item['id']: item for item in before['assignments']}
@@ -218,7 +252,10 @@ def compare_plans(before: object, after: object) -> dict:
     affected = downstream(old, seeds) | downstream(new, seeds)
     if global_changes:
         affected |= new.keys()
-    return {'changed': bool(added or removed or changes or global_changes), 'assignments_added': added,
+    extra = {}
+    if explain_rechecks:
+        extra['recheck_causes'] = recheck_causes(old, new, affected & new.keys(), seeds, global_changes)
+    return {**extra, 'changed': bool(added or removed or changes or global_changes), 'assignments_added': added,
             'assignments_removed': removed, 'assignment_changes': changes, 'plan_changes': global_changes,
             'recheck_assignments': sorted(affected & new.keys()),
             'note': 'Compare scope and ownership before continuing; a delta grants no new authorization.'}
@@ -627,6 +664,10 @@ def main() -> int:
     comparison = commands.add_parser('compare-plans')
     comparison.add_argument('before', type=Path)
     comparison.add_argument('after', type=Path)
+    comparison.add_argument('--explain-rechecks', action='store_true',
+                            help='trace changed assignments and plan fields behind the recheck queue')
+    comparison.add_argument('--capacity-impact', action='store_true',
+                            help='compare remaining unit-wave schedules after carrying unaffected work')
     comparison.add_argument('--accepted', action='append', default=[], metavar='ID',
                             help='carry forward an acceptance from the earlier plan only if unaffected')
     evidence_comparison = commands.add_parser('compare-evidence')
@@ -692,7 +733,8 @@ def main() -> int:
     try:
         if args.command == 'compare-plans':
             before, after = load_json(args.before), load_json(args.after)
-            result = compare_plans(before, after)
+            result = compare_plans(before, after, explain_rechecks=args.explain_rechecks)
+            accepted, carried = set(), set()
             if args.accepted:
                 previous = inspect_plan(before, args.accepted)
                 accepted = set(previous['accepted'])
@@ -700,7 +742,10 @@ def main() -> int:
                 reopened = accepted.intersection(result['recheck_assignments'])
                 result['removed_acceptances'] = sorted(removed)
                 result['reopened_acceptances'] = sorted(reopened)
-                result['current_plan'] = inspect_plan(after, sorted(accepted - removed - reopened))
+                carried = accepted - removed - reopened
+                result['current_plan'] = inspect_plan(after, sorted(carried))
+            if args.capacity_impact:
+                result['capacity_impact'] = capacity_impact(before, after, accepted, carried)
         elif args.command == 'capacity':
             result = inspect_capacity(load_json(args.file), accepted=args.accepted, blocked=args.blocked,
                                       workers=args.workers, focus=args.focus,
