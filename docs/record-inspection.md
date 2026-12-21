@@ -293,6 +293,15 @@ next week's rechecks. The first stale day is one day past the age limit.
 The forecast lists currently dated sources by days remaining, then ID,
 with the claims using each one. It leaves today's readiness unchanged.
 
+For a handoff, run `evidence ledger.json --as-of 11-09-2026 --max-age-days 2
+--require-claim support-hours --require-through 12-09-2026`. A source
+inspected on 9 September still passes on the 11th and needs refreshing
+on the 12th. The command exits 1 if any selected claim fails today or
+a cited source expires by the handoff. Today's readiness stays visible.
+`refresh_plan` lists each upcoming refresh once, in deadline order, with
+only the selected claim IDs. Earlier handoffs are invalid. A separate
+`--expiring-within` forecast still covers the whole ledger.
+
 For claims that need several source locations, add `--min-locators 2`
 to `--require-claim ID`. Each selected claim must meet the minimum
 and still pass the existing support and reinspection checks. Locator
@@ -304,6 +313,13 @@ lists added, removed and changed sources and claims, ignoring record and source
 reference order. `recheck_claims` links changed source metadata to surviving
 claims from either snapshot, plus new or edited claims. Source locator,
 revision and inspection-date changes all count. No referenced source is opened.
+
+Add `--preserve-locators 2` to that comparison to catch a change from
+two or more distinct locations to fewer than two on a claim that stays
+supported. The command exits 1 and lists before and after counts in
+`locator_losses`. An equivalent replacement or an existing shortfall
+passes this check. Combine it with `--fail-on-support-loss` to cover
+removed or downgraded claims too.
 
 ## Inspect audit remediation and stale closure
 
