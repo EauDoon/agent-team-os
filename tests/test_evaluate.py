@@ -52,6 +52,37 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(sum(task['passed_check_difference_current_minus_solo'] for task in result['tasks']),
                          result['passed_check_difference_current_minus_solo'])
 
+    def test_offsetting_passes_keep_regressions_and_unknown_results_visible(self):
+        rows = self.run['records']
+        rows[0]['checks'] = ['pass', 'fail']
+        rows[1]['checks'] = ['fail', 'pass']
+        rows[2]['checks'] = rows[3]['checks'] = ['unverified', 'fail']
+        rows.reverse()
+        result = summarize(self.run, self.suite)
+        self.assertEqual(result['passed_check_difference_current_minus_solo'], 0)
+        self.assertEqual([(r['task_id'], r['current']) for r in result['review_queue']],
+                         [('brief-001', 'fail'), ('brief-002', 'unverified')])
+        self.assertEqual(result['review_queue'][0]['criterion'], self.suite['tasks'][0]['acceptance'][0])
+
+    def test_offsetting_usage_is_ranked_independently_in_both_formats(self):
+        rows = self.run['records']
+        rows[1].update(tokens=15.0, duration_seconds=0)
+        rows[3].update(tokens=0, duration_seconds=5)
+        rows[5].update(tokens=15)
+        result = summarize(self.run, self.suite)
+        self.assertEqual(result['arms']['solo'], result['arms']['current'])
+        self.assertEqual(result['usage_increases'], {'tokens': ['brief-001', 'brief-003'],
+                                                     'duration_seconds': ['brief-002']})
+        self.assertEqual(result['tasks'][1]['usage_change'], {'tokens': -10, 'duration_seconds': 2.5})
+        self.assertEqual(result['review_queue'], [])
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'run.json'
+            source.write_text(json.dumps(self.run), encoding='utf-8')
+            report = subprocess.check_output([sys.executable, 'scripts/evaluate.py', str(source),
+                                              '--format', 'markdown'], cwd=ROOT, text=True)
+            self.assertIn('brief-001, brief-003', report)
+            self.assertIn('| brief-002 | -10 | 2.5 |', report)
+
     def test_cli_exports_actual_per_task_scores(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'run.json'

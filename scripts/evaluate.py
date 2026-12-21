@@ -79,9 +79,18 @@ def summarize(run: object, suite: dict, *, schema_root: Path = ROOT) -> dict:
             'duration_seconds': duration_total(selected),
         }
     task_details = []
+    review_queue = []
     for task in suite['tasks']:
         solo, current = rows[(task['id'], 'solo')], rows[(task['id'], 'current')]
+        for index, criterion in enumerate(task['acceptance']):
+            previous, observed = solo['checks'][index], current['checks'][index]
+            if observed == 'unverified' or (previous == 'pass' and observed == 'fail'):
+                review_queue.append({'task_id': task['id'], 'criterion': criterion,
+                                     'solo': previous, 'current': observed})
+        change = {'tokens': int(current['tokens']) - int(solo['tokens']),
+                  'duration_seconds': current['duration_seconds'] - solo['duration_seconds']}
         task_details.append({
+            'usage_change': change,
             'task_id': task['id'],
             'checks': [{'criterion': criterion, 'solo': solo['checks'][index], 'current': current['checks'][index]}
                        for index, criterion in enumerate(task['acceptance'])],
@@ -89,7 +98,12 @@ def summarize(run: object, suite: dict, *, schema_root: Path = ROOT) -> dict:
             'prompt_revision': solo['prompt_revision'], 'evidence_revision': solo['evidence_revision'],
             'output_revisions': {'solo': solo['output_revision'], 'current': current['output_revision']},
         })
+    increases = {}
+    for unit in ('tokens', 'duration_seconds'):
+        ranked = sorted(task_details, key=lambda task: task['usage_change'][unit], reverse=True)
+        increases[unit] = [task['task_id'] for task in ranked if task['usage_change'][unit] > 0]
     return {'status': run['status'], 'arms': totals,
+            'review_queue': review_queue, 'usage_increases': increases,
             'tasks': task_details,
             'passed_check_difference_current_minus_solo': totals['current']['passed'] - totals['solo']['passed'],
             'interpretation': 'Descriptive totals for this supplied run only. No general superiority or causal claim.'}
@@ -112,7 +126,22 @@ def markdown_report(summary: dict) -> str:
         totals = summary['arms'][arm]
         lines.append('| ' + ' | '.join(markdown_cell(value) for value in [arm, totals['passed'], totals['failed'],
                      totals['unverified'], totals['tokens'], totals['duration_seconds']]) + ' |')
-    lines.extend(['', '| Task | Acceptance criterion | Solo | Current |', '| --- | --- | --- | --- |'])
+    lines.extend(['', '## Changes to review', ''])
+    for item in summary['review_queue']:
+        lines.append('- ' + markdown_cell(item['task_id']) + ' | ' + markdown_cell(item['criterion'])
+                     + ' | ' + item['solo'] + ' to ' + item['current'])
+    if not summary['review_queue']:
+        lines.append('No pass-to-fail changes or unverified current checks.')
+    lines.extend(['', '## Task usage', '', 'Current minus solo, ranked separately for each resource.', ''])
+    for unit, label in [('tokens', 'Extra tokens'), ('duration_seconds', 'Extra seconds')]:
+        ids = summary['usage_increases'][unit]
+        lines.append('- ' + label + ' in descending order | ' + (', '.join(map(markdown_cell, ids)) or 'none'))
+    lines.extend(['', '| Task | Token change | Seconds change |', '| --- | --- | --- |'])
+    for task in summary['tasks']:
+        change = task['usage_change']
+        lines.append('| ' + ' | '.join(markdown_cell(value) for value in
+                     [task['task_id'], change['tokens'], change['duration_seconds']]) + ' |')
+    lines.extend(['', '## All checks', '', '| Task | Acceptance criterion | Solo | Current |', '| --- | --- | --- | --- |'])
     for task in summary['tasks']:
         for check in task['checks']:
             lines.append('| ' + ' | '.join(markdown_cell(value) for value in
