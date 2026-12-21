@@ -210,6 +210,36 @@ class InspectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inspect_evidence(ledger, **options)
 
+    def test_locator_minimum_applies_to_each_selected_claim_without_replacing_other_checks(self):
+        ledger = json.loads((ROOT / 'templates/evidence-ledger.json').read_text())
+        claim = ledger['claims'][0]
+        claim['status'] = 'supported'
+        ledger['claims'].append(dict(claim, id='solo', source_ids=['brief-b']))
+        options = {'required_claims': ['support-hours', 'solo'], 'min_locators': 2}
+        report = inspect_evidence(ledger, **options)
+        self.assertEqual([(r['ready'], r['distinct_locators']) for r in report['required_claims']],
+                         [(True, 2), (False, 1)])
+        self.assertFalse(inspect_evidence(ledger, ['brief-a'], **options)['required_claims'][0]['ready'])
+        ledger['sources'][1]['locator'] = ledger['sources'][0]['locator'] + ' '
+        self.assertFalse(inspect_evidence(ledger, **options)['required_claims'][0]['ready'])
+        with self.assertRaises(ValueError):
+            inspect_evidence(ledger, min_locators=1)
+
+    def test_forecast_includes_last_current_day_and_excludes_unusable_dates(self):
+        ledger = json.loads((ROOT / 'templates/evidence-ledger.json').read_text())
+        ledger['sources'][0]['inspected_on'] = '10-09-2026'
+        options = {'as_of': '11-09-2026', 'max_age_days': 2, 'expiring_within': 1}
+        report = inspect_evidence(ledger, **options)
+        self.assertEqual(report['affected_claims'], [])
+        self.assertEqual(report['freshness']['expiring_sources'],
+                         [{'id': 'brief-b', 'days_until_stale': 1, 'claim_ids': ['support-hours']}])
+        for value in ('12-09-2026', '08-09-2026', 'missing'):
+            ledger['sources'][1]['inspected_on'] = value
+            self.assertEqual(inspect_evidence(ledger, **options)['freshness']['expiring_sources'], [])
+        for invalid in ({'expiring_within': 2}, dict(options, expiring_within=0)):
+            with self.assertRaises(ValueError):
+                inspect_evidence(ledger, **invalid)
+
     def test_selected_claims_need_recorded_support_and_unflagged_references(self):
         ledger = json.loads((ROOT / 'templates/evidence-ledger.json').read_text(encoding='utf-8'))
         ledger['claims'].append(dict(ledger['claims'][0], id='site', status='supported', source_ids=['brief-a']))

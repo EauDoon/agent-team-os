@@ -258,6 +258,17 @@ sources or any inspection date is stale, unknown, or future. The JSON report
 retains the per-category findings and adds `all_source_dates_current`. A pass
 covers recorded dates only, not claim support or source truth.
 
+Use `--expiring-within 7` alongside the date and maximum age to plan
+next week's rechecks. The first stale day is one day past the age limit.
+The forecast lists currently dated sources by days remaining, then ID,
+with the claims using each one. It leaves today's readiness unchanged.
+
+For claims that need several source locations, add `--min-locators 2`
+to `--require-claim ID`. Each selected claim must meet the minimum
+and still pass the existing support and reinspection checks. Locator
+strings are compared exactly after trimming outer whitespace. Empty
+strings do not count. Distinct locations cannot establish independence.
+
 Compare two saved ledgers with `compare-evidence old.json new.json`. The report
 lists added, removed and changed sources and claims, ignoring record and source
 reference order. `recheck_claims` links changed source metadata to surviving
