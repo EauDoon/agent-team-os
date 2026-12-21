@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Check recipient claim requirements and cited source dates in operator packets.
+
 - Check one owner for outstanding work and compare remediation queues across review revisions.
 
 - Trace plan rechecks to upstream edits and forecast how a revision changes the remaining schedule.
