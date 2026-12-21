@@ -186,6 +186,18 @@ Every message must be a conforming connect handoff; at most 256 files and
 8 MiB in total. Identical redeliveries are skipped, and a reused `message_id`
 with different content fails.
 
+To check a specific batch before moving on, add `--require-ready-batch 1`.
+Use the one-based position in the current plan inspection's `ready_batches`
+with the same accepted and blocked assignments. The budget must define
+`max_parallel`. Check `batch_coverage.missing` for gaps. A missing handoff
+in another batch has no effect on this check.
+
+To check workload, add `--recipient-limit 2`. The report lists open
+assignments by recipient and names recipients over the limit. Redelivery
+and repeat messages for the same assignment count once. Accepted work
+drops out. Either check can fail the command with exit 1 while the handoff
+contract itself remains valid. Neither option sends messages or starts work.
+
 A handoff binds to the assignment whose `brief` equals its `role_brief`
 exactly. `role_brief_version` is ignored on both sides; every other field,
 including `prohibited_actions`, counts. The inspection fails when:
