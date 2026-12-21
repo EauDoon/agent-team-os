@@ -101,3 +101,18 @@ for the full diagnostics of a record that does not conform.
 | `unknown accepted assignment` or `accepted assignments must include their accepted dependencies` | Assert only plan IDs, and accept each dependency before its dependents. |
 | `date must use DD-MM-YYYY` | Write the date as day, month and four-digit year, for example `12-09-2026`. |
 | `unknown task or wrong acceptance check count` | Record one check per acceptance criterion for every suite task. |
+
+## Resume work after revising a plan
+
+Use the IDs that were accepted in the earlier plan. Include all accepted
+dependencies, even if a later edit removed them.
+
+```sh
+python3 scripts/inspect_records.py compare-plans before.json after.json --accepted requirements --accepted build
+```
+
+If the build task changed, `reopened_acceptances` lists it and any accepted
+dependents. Removed IDs appear separately in `removed_acceptances`.
+Read `current_plan.ready` for the next dependency-ready tasks and
+`current_plan.accepted` for unaffected work. A plan-wide change reopens
+all surviving acceptances. The preview neither edits the plans nor starts work.
