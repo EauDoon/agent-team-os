@@ -244,6 +244,24 @@ impact review queue, not automatic rejection of previously accepted work. Adding
 the optional fixed v0.1 role-brief marker remains visible as a record difference,
 but alone does not change scope or invalidate accepted work.
 
+### Explain a plan revision and forecast its effect
+
+```sh
+python3 scripts/inspect_records.py compare-plans original.json revised.json --accepted requirements --accepted build --explain-rechecks --capacity-impact
+```
+
+Use `--explain-rechecks` to trace each surviving item in the recheck queue
+to changed assignments, including upstream work in either version. A removed
+dependency can still explain a recheck. Changed plan-wide fields apply to
+every surviving assignment and are listed separately in `plan_fields`.
+
+Use `--capacity-impact` to compare the remaining schedules. Each uses its
+own plan's parallel cap and one wave per task. The original uses the
+supplied acceptances and the revision keeps only unaffected ones. The
+report identifies entries and departures, gives both finish waves and
+shows the signed shifts for tasks present in both schedules. Positive
+shifts mean later completion. A forecast does not start any work.
+
 ## Trace changed evidence to affected claims
 
 ```sh
