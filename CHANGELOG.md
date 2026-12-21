@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Rebuild capacity after withdrawing acceptance and compare the work freed by lifting individual holds.
+
 - Check selected original commitments against recorded work and identify lost remediation items across consecutive reports.
 
 - Preview remaining accepted assignments and the next ready work across routing plan changes.
