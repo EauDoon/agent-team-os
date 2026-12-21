@@ -226,6 +226,44 @@ class InspectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             inspect_evidence(ledger, min_locators=1)
 
+    def test_selected_handoff_distinguishes_today_from_the_first_stale_day(self):
+        ledger = json.loads((ROOT / 'templates/evidence-ledger.json').read_text())
+        claim = ledger['claims'][0]
+        claim['status'] = 'supported'
+        ledger['claims'].extend(dict(claim, id=key, source_ids=['brief-a']) for key in ['other', 'unused'])
+        ledger['sources'][1]['inspected_on'] = '10-09-2026'
+        options = dict(as_of='11-09-2026', max_age_days=2, required_claims=['support-hours', 'other'])
+        report = inspect_evidence(ledger, **options, require_through='12-09-2026', expiring_within=2)
+        self.assertTrue(all(row['ready'] for row in report['required_claims']))
+        self.assertEqual(report['refresh_plan'], [
+            {'id': 'brief-a', 'days_until_stale': 1, 'claim_ids': ['other', 'support-hours']}])
+        self.assertEqual(len(report['freshness']['expiring_sources']), 2)
+        longer = inspect_evidence(ledger, **options, require_through='13-09-2026', expiring_within=1)
+        self.assertEqual(len(longer['refresh_plan']), 2)
+        self.assertEqual(len(longer['freshness']['expiring_sources']), 1)
+        self.assertEqual(inspect_evidence(ledger, **options, require_through='11-09-2026')['refresh_plan'], [])
+        with self.assertRaises(ValueError):
+            inspect_evidence(ledger, **options, require_through='10-09-2026')
+        with self.assertRaises(ValueError):
+            inspect_evidence(ledger, require_through='12-09-2026')
+
+    def test_compare_catches_location_loss_even_if_support_ids_remain(self):
+        old = json.loads((ROOT / 'templates/evidence-ledger.json').read_text())
+        claim = old['claims'][0]
+        claim['status'] = 'supported'
+        old['claims'].append(dict(claim, id='solo', source_ids=['brief-a']))
+        new = copy.deepcopy(old)
+        new['sources'][1]['locator'] = new['sources'][0]['locator'] + ' '
+        self.assertEqual(compare_evidence(old, new, preserve_locators=2)['locator_losses'],
+                         [{'id': 'support-hours', 'before': 2, 'after': 1}])
+        self.assertFalse(compare_evidence(old, new, preserve_locators=3)['locator_losses'])
+        new['claims'][0]['status'] = 'conflicting'
+        report = compare_evidence(old, new, preserve_locators=2, include_support=True)
+        self.assertFalse(report['locator_losses'])
+        self.assertEqual(report['support_changes']['downgraded'][0]['id'], 'support-hours')
+        with self.assertRaises(ValueError):
+            compare_evidence(old, new, preserve_locators=0)
+
     def test_forecast_includes_last_current_day_and_excludes_unusable_dates(self):
         ledger = json.loads((ROOT / 'templates/evidence-ledger.json').read_text())
         ledger['sources'][0]['inspected_on'] = '10-09-2026'

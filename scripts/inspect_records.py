@@ -274,10 +274,14 @@ def inspection_date(value: str):
     return parsed
 
 
+def locator_count(claim, sources):
+    return len({sources[key]['locator'].strip() for key in claim['source_ids']} - {''})
+
+
 def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *,
                      as_of: str | None = None, max_age_days: int | None = None,
                      required_claims: list[str] | None = None, min_locators: int | None = None,
-                     expiring_within: int | None = None) -> dict:
+                     expiring_within: int | None = None, require_through: str | None = None) -> dict:
     require_record('evidence', ledger)
     changed_sources = [] if changed_sources is None else changed_sources
     sources = {source['id']: source for source in ledger['sources']}
@@ -289,6 +293,13 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
         raise RecordError('a positive locator minimum requires selected claims')
     if expiring_within is not None and (type(expiring_within) is not int or expiring_within < 1 or as_of is None):
         raise RecordError('forecasting requires a positive horizon and a dated inspection')
+    horizon = None
+    if require_through is not None:
+        if as_of is None or not required_claims:
+            raise RecordError('handoff requires selected claims and a dated inspection')
+        horizon = (inspection_date(require_through) - inspection_date(as_of)).days
+        if horizon < 0:
+            raise RecordError('handoff cannot precede inspection')
     forecast = []
     freshness = None
     review_sources = set(changed_sources)
@@ -308,10 +319,10 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
             if age < 0 or age > max_age_days:
                 freshness['future_sources' if age < 0 else 'stale_sources'].append(key)
                 review_sources.add(key)
-            elif expiring_within is not None:
+            elif expiring_within is not None or horizon is not None:
                 # A source is still current at the age limit.
                 remaining = max_age_days + 1 - age
-                if remaining <= expiring_within:
+                if remaining <= max(expiring_within or 0, horizon or 0):
                     forecast.append((remaining, key))
     required_claims = [] if required_claims is None else required_claims
     selected = {claim['id']: claim for claim in ledger['claims']}
@@ -326,10 +337,9 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
         decisions.append({'id': key, 'status': claim['status'], 'ready': ready, 'review_sources': flagged,
                           'next_step': claim['next_step']})
         if min_locators is not None:
-            locators = {sources[source]['locator'].strip() for source in claim['source_ids']}
-            locators.discard('')
-            decisions[-1].update(min_locators=min_locators, distinct_locators=len(locators),
-                                 ready=ready and len(locators) >= min_locators)
+            count = locator_count(claim, sources)
+            decisions[-1].update(min_locators=min_locators, distinct_locators=count,
+                                 ready=ready and count >= min_locators)
     references = {key: [] for key in sources}
     affected = []
     unresolved = []
@@ -349,8 +359,16 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
     if expiring_within is not None:
         freshness['expiring_sources'] = [
             {'id': source, 'days_until_stale': days, 'claim_ids': references[source]}
-            for days, source in sorted(forecast)]
-    return {**({'required_claims': decisions} if decisions else {}),
+            for days, source in sorted(forecast) if days <= expiring_within]
+    handoff = {}
+    if horizon is not None:
+        required = set(required_claims)
+        handoff['require_through'] = require_through
+        handoff['refresh_plan'] = [
+            {'id': source, 'days_until_stale': days, 'claim_ids': sorted(required.intersection(references[source]))}
+            for days, source in sorted(forecast)
+            if days <= horizon and not required.isdisjoint(references[source])]
+    return {**handoff, **({'required_claims': decisions} if decisions else {}),
             'source_claims': dict(sorted(references.items())), 'affected_claims': affected,
             'freshness': freshness,
             'unresolved_claims': unresolved, 'assumptions': assumptions,
@@ -377,7 +395,8 @@ def support_changes(before: dict, after: dict) -> dict:
     return result
 
 
-def compare_evidence(before: object, after: object, *, include_support: bool = False) -> dict:
+def compare_evidence(before: object, after: object, *, include_support: bool = False,
+                     preserve_locators: int | None = None) -> dict:
     require_record('evidence', before)
     require_record('evidence', after)
     result = {}
@@ -398,6 +417,21 @@ def compare_evidence(before: object, after: object, *, include_support: bool = F
     result['recheck_claims'] = sorted((impacted | set(result['claims_added'] + result['claims_changed'])) & surviving)
     if include_support:
         result['support_changes'] = support_changes(before, after)
+    if preserve_locators is not None:
+        if type(preserve_locators) is not int or preserve_locators < 1:
+            raise RecordError('locator minimum must be a positive integer')
+
+        def coverage(ledger):
+            sources = {source['id']: source for source in ledger['sources']}
+            return {claim['id']: locator_count(claim, sources) for claim in ledger['claims']
+                    if claim['status'] == 'supported'}
+
+        previous, current = coverage(before), coverage(after)
+        result['preserve_locators'] = preserve_locators
+        result['locator_losses'] = [
+            {'id': key, 'before': previous[key], 'after': current[key]}
+            for key in sorted(previous.keys() & current.keys())
+            if previous[key] >= preserve_locators > current[key]]
     result['note'] = 'Changed source records and claim text need review; this comparison does not inspect sources or alter support status.'
     return result
 
@@ -688,6 +722,8 @@ def main() -> int:
     evidence_comparison.add_argument('after', type=Path)
     evidence_comparison.add_argument('--fail-on-support-loss', action='store_true',
                                      help='exit 1 if a previously supported claim was removed or lost support')
+    evidence_comparison.add_argument('--preserve-locators', type=int, metavar='N',
+                                     help='flag still-supported claims that fall below N distinct locations')
     evidence_comparison.add_argument('--require-stable-claim', action='append', default=[], metavar='ID',
                                      help='require this supported claim and its sources to be unchanged')
     evidence = commands.add_parser('evidence')
@@ -701,6 +737,8 @@ def main() -> int:
                           help='require N distinct source locators for each selected claim')
     evidence.add_argument('--expiring-within', type=int, metavar='DAYS',
                           help='list currently dated sources that become stale within this many days')
+    evidence.add_argument('--require-through', metavar='DD-MM-YYYY',
+                          help='require selected claims to stay current through the handoff date')
     evidence.add_argument('--as-of')
     evidence.add_argument('--max-age-days', type=int)
     audit = commands.add_parser('audit')
@@ -767,7 +805,8 @@ def main() -> int:
                                       invalidate=args.invalidate, release_impact=args.release_impact)
         elif args.command == 'compare-evidence':
             before, after = load_json(args.before), load_json(args.after)
-            result = compare_evidence(before, after, include_support=args.fail_on_support_loss)
+            result = compare_evidence(before, after, include_support=args.fail_on_support_loss,
+                                      preserve_locators=args.preserve_locators)
             if args.require_stable_claim:
                 inspection = inspect_evidence(after, result['sources_changed'] + result['sources_added'],
                                               required_claims=args.require_stable_claim)
@@ -783,7 +822,7 @@ def main() -> int:
             result = inspect_evidence(load_json(args.file), args.changed_source,
                                       as_of=args.as_of, max_age_days=args.max_age_days,
                                       required_claims=args.require_claim, min_locators=args.min_locators,
-                                      expiring_within=args.expiring_within)
+                                      expiring_within=args.expiring_within, require_through=args.require_through)
         elif args.command == 'compare-audits':
             result = compare_audits(load_json(args.before), load_json(args.after),
                                     require_tracked=args.require_tracked)
@@ -818,6 +857,7 @@ def main() -> int:
             ok = bool(result['source_claims']) and not any(freshness[k] for k in
                         ('stale_sources', 'future_sources', 'unknown_date_sources'))
             result['all_source_dates_current'] = ok
+        ok = ok and not result.get('refresh_plan') and not result.get('locator_losses')
         if 'required_claims' in result:
             ok = ok and all(row['ready'] for row in result['required_claims'])
         if args.command == 'compare-evidence' and args.fail_on_support_loss:
