@@ -14,6 +14,47 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PacketTests(unittest.TestCase):
+    def test_order_repairs_keep_the_longest_common_order_during_membership_changes(self):
+        result = inspect_packet(ROOT / 'templates/operator-packet.json')
+        rows = {key: dict(result['records'][0], id=key, path=key + '.json') for key in 'abcde'}
+
+        def ordered(keys):
+            return dict(result, records=[rows[key] for key in keys])
+
+        receipt = make_receipt(ordered('abcd'))
+        for order, steps in [('caed', 1), ('aecd', 0), ('dcba', 3), ('bcda', 1), ('e', 0)]:
+            report = verify_receipt(ordered(order), receipt)
+            self.assertFalse(report['matches'])
+            self.assertEqual(report['record_order_changed'], bool(steps))
+            self.assertEqual(len(report['order_repairs']), steps)
+            ids = list(order)
+            for move in report['order_repairs']:
+                ids.remove(move['id'])
+                ids.insert(ids.index(move['before']) if move['before'] else len(ids), move['id'])
+            self.assertEqual([k for k in ids if k != 'e'], sorted(k for k in order if k != 'e'))
+
+    def test_receipt_repairs_distinguish_missing_json_and_contract_problems_without_echoing_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'packet.json'
+            records = [{'id': key, 'kind': 'plan', 'path': key + '.json'} for key in 'abc']
+            path.write_text(json.dumps({'packet_version': 'agent-team-packet/v0.1', 'task_id': 'demo',
+                                        'records': records}), encoding='utf-8')
+            for item in records:
+                (root / item['path']).write_bytes((ROOT / 'templates/routing-plan.json').read_bytes())
+            receipt = make_receipt(inspect_packet(path))
+            self.assertEqual(verify_receipt(inspect_packet(path), receipt)['record_repairs'], [])
+            (root / 'a.json').write_text('{"private_field":true}', encoding='utf-8')
+            (root / 'b.json').write_text('{', encoding='utf-8')
+            (root / 'c.json').unlink()
+            report = verify_receipt(inspect_packet(path), receipt)
+            self.assertFalse(report['ok'])
+            self.assertNotIn('private_field', json.dumps(report))
+            repairs = {row['id']: row for row in report['record_repairs']}
+            self.assertEqual([repairs[key]['step'] for key in 'abc'],
+                             ['correct_record', 'correct_json', 'restore_file'])
+            self.assertGreater(repairs['a']['failure_count'], 1)
+
     def test_receipt_differences_identify_records_and_fields_without_reading_receipt_paths(self):
         result = inspect_packet(ROOT / 'templates/operator-packet.json')
         receipt = make_receipt(result)

@@ -7,6 +7,18 @@ formatting drift still fails. Diagnostics never read paths from the receipt and
 never print record contents. Invalid current records remain failures while the
 affected record IDs help direct repair.
 
+Check `order_repairs` even when membership changed. Apply the listed moves
+in order to restore the relative order of shared IDs with the fewest moves.
+Move each ID immediately before `before`, or to the end if that field is null.
+Handle added and removed records separately. The tool never edits the packet.
+
+Use `record_repairs` to group invalid IDs by the next step and check the
+failure count. For `restore_file`, check that the named file is readable and
+within the packet limits. For `use_distinct_file`, correct a repeated file.
+For `correct_json`, fix the JSON input. For `correct_record`, review the
+record against its contract. These steps come from the same inspection.
+Verification omits field-level failure text and always fails on invalid input.
+
 A packet is an explicit index of related local records. It does not copy them,
 execute instructions or establish that their claims are true.
 
