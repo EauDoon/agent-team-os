@@ -101,6 +101,16 @@ and evidence revisions, each output revision and the difference in passed
 checks. These task differences reconcile to the overall difference. Failures
 and unverified checks remain visible even when total scores are equal.
 
+Start with `review_queue` to find each pass that became a failure and every
+unverified current check, in suite order. A failed check that was already
+failing remains in the full results. An empty queue alone cannot establish
+that every check passed.
+
+Look at `usage_increases` to identify the largest increases in tokens and
+seconds separately. Ties keep suite order. Each task's `usage_change` shows
+the signed difference, current minus solo, including decreases. This can
+show offsetting changes even when the arm totals match.
+
 Use the breakdown to inspect where the supplied run differs, not to infer why
 it differs. Task-level counts remain descriptive and are not a significance
 test, causal attribution or general performance claim.
