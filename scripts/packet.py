@@ -162,11 +162,12 @@ def inspect_packet(path: Path, schema_root: Path = ROOT, *, target_revision: str
     seen = set()
     for item in packet['records']:
         result = {**item, 'ok': False, 'sha256': None, 'bytes': None}
+        repair = 'restore_file'
         try:
             resolved = record_path(path.parent, item['path'])
             identity = file_identity(resolved)
             if identity in seen:
-                result.update(failure_count=1, failures=['record names a file already listed in this packet'])
+                result.update(repair='use_distinct_file', failure_count=1, failures=['record names a file already listed in this packet'])
                 records.append(result)
                 continue
             seen.add(identity)
@@ -174,7 +175,9 @@ def inspect_packet(path: Path, schema_root: Path = ROOT, *, target_revision: str
             total += len(raw)
             if total > MAX_PACKET_BYTES:
                 raise OverflowError('packet exceeds the total byte budget')
+            repair = 'correct_json'
             document = parse_json_bytes(raw)
+            repair = 'correct_record'
             result.update(sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
             if item['kind'] == 'evaluation':
                 summarize(document, load_json(schema_root / 'evals/tasks.json'), schema_root=schema_root)
@@ -184,8 +187,10 @@ def inspect_packet(path: Path, schema_root: Path = ROOT, *, target_revision: str
             result.update(ok=not failures, failure_count=len(failures), failures=failures[:20])
             if not failures:
                 documents[item['id']] = document
+            else:
+                result['repair'] = repair
         except (OSError, ValueError, RecursionError):
-            result.update(failure_count=1, failures=['record is invalid, unreadable or outside the allowed packet paths'])
+            result.update(repair=repair, failure_count=1, failures=['record is invalid, unreadable or outside the allowed packet paths'])
         records.append(result)
     result = {'ok': all(item['ok'] for item in records), 'packet_version': packet['packet_version'],
             'task_id': packet['task_id'], 'index_sha256': hashlib.sha256(raw_index).hexdigest(),
@@ -207,6 +212,26 @@ def make_receipt(result: dict) -> dict:
                         for item in result['records']]}
 
 
+def order_repairs(old: dict, new: dict) -> list[dict]:
+    """Restore the relative order of shared IDs with the fewest single-record moves."""
+    target = [key for key in old if key in new]
+    positions = {key: index for index, key in enumerate(target)}
+    # Keep a longest subsequence already in receipt order. Packets have at most 16 entries.
+    endings = {}
+    for key in new:
+        if key in positions:
+            earlier = (chain for prev, chain in endings.items() if positions[prev] < positions[key])
+            endings[key] = max(earlier, key=len, default=[]) + [key]
+    keep = set(max(endings.values(), key=len, default=[]))
+    moves = []
+    before = None
+    for key in reversed(target):
+        if key not in keep:
+            moves.append({'id': key, 'before': before})
+        before = key
+    return moves
+
+
 def verify_receipt(result: dict, receipt: dict) -> dict:
     if violations(receipt, load_json(ROOT / 'schemas/packet-receipt.schema.json')):
         raise ValueError('receipt is invalid')
@@ -225,10 +250,15 @@ def verify_receipt(result: dict, receipt: dict) -> dict:
         fields = sorted(field for field in ('kind', 'path', 'sha256', 'bytes') if old[key][field] != new[key][field])
         if fields:
             changes.append({'id': key, 'fields': fields})
+    moves = order_repairs(old, new)
+    repairs = [{'id': key, 'step': item.get('repair', 'check_record'),
+                'failure_count': item.get('failure_count', 1)}
+               for key, item in new.items() if not item['ok']]
     report = {'ok': not differences, 'matches': not differences, 'differences': differences,
             'records_added': sorted(new.keys() - old.keys()), 'records_removed': sorted(old.keys() - new.keys()),
             'record_changes': changes, 'invalid_records': sorted(item['id'] for item in result['records'] if not item['ok']),
-            'record_order_changed': set(old) == set(new) and list(old) != list(new),
+            'record_repairs': sorted(repairs, key=lambda repair: (repair['step'], repair['id'])),
+            'record_order_changed': bool(moves), 'order_repairs': moves,
             'note': 'A matching receipt establishes byte consistency, not authenticity, authorization or review.'}
     if 'closure' in result:
         report['closure'] = result['closure']
