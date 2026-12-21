@@ -60,6 +60,44 @@ class CapacityTests(unittest.TestCase):
         with self.assertRaises(RecordError):
             inspect_capacity(plan(), accepted=['a'], invalidate=['b'])
 
+    def test_focused_release_replays_the_required_holds_and_keeps_unrelated_work_held(self):
+        p = plan()
+        original = copy.deepcopy(p)
+        result = inspect_capacity(p, blocked=['c', 'b', 'e'], workers=2, focus='d', release_impact=True)
+        self.assertEqual(result['schedule'], [['a']])
+        self.assertEqual(result['focus_release'], {
+            'release': ['b', 'c'], 'keep': ['e'], 'returns_to_scope': ['b', 'c', 'd'],
+            'schedule': [['a'], ['b', 'c'], ['d']], 'focus_wave': 3,
+        })
+        for remaining in (['b', 'e'], ['c', 'e']):
+            self.assertIn('d', inspect_capacity(p, blocked=remaining)['held'])
+        done = inspect_capacity(p, accepted=['a'], focus='a', blocked=['b'], release_impact=True)
+        self.assertEqual(done['focus_release']['focus_wave'], 0)
+        self.assertEqual(done['focus_release']['release'], [])
+        self.assertEqual(p, original)
+
+    def test_delay_gate_catches_a_late_output_inside_an_unchanged_finish(self):
+        p = plan()
+        with tempfile.TemporaryDirectory() as directory:
+            old, new = (Path(directory) / name for name in ('before.json', 'after.json'))
+            old.write_text(json.dumps(p), encoding='utf-8')
+            p['assignments'][-1]['depends_on'] = ['a']
+            new.write_text(json.dumps(p), encoding='utf-8')
+            cmd = [sys.executable, 'scripts/inspect_records.py', 'compare-plans', str(old), str(new)]
+            for limit, expected in [(0, 1), (1, 0), (-1, 1)]:
+                result = subprocess.run([*cmd, '--max-task-delay', str(limit)], cwd=ROOT,
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if limit == 0:
+                    report = json.loads(result.stdout)['inspection']
+                    self.assertEqual(report['capacity_impact']['change_waves'], 0)
+                    self.assertEqual(report['task_delays'], [{'id': 'e', 'before': 1, 'after': 2, 'delay': 1}])
+            reopened = subprocess.run([*cmd, '--accepted', 'e', '--max-task-delay', '1'], cwd=ROOT,
+                                      capture_output=True, text=True, timeout=5)
+            self.assertEqual(reopened.returncode, 1)
+            self.assertEqual(json.loads(reopened.stdout)['inspection']['task_delays'],
+                             [{'id': 'e', 'before': 0, 'after': 2, 'delay': 2}])
+
     def test_individual_release_matches_independent_schedule_replays(self):
         for blocked in (['a', 'c'], ['b', 'c'], ['b'], []):
             result = inspect_capacity(plan(), blocked=blocked, release_impact=True)
