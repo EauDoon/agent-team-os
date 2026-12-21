@@ -327,6 +327,12 @@ returning no work. `total_remediation_count`, contract failures, exit status and
 `closure_ready` still reflect the complete report, so filtering cannot hide a
 blocking finding owned by someone else.
 
+Use `audit FILE --owner maker --require-clear` before handing off an
+owner's work. An empty filtered queue passes only if the report is valid.
+Other owners may still have work. Add `--require-ready` to require both
+the personal check and global closure. A different target revision can
+reopen an owner's work even when the recorded report passed.
+
 Use `audit FILE --require-ready` for a sign-off check. The command exits 1
 when the full report fails closure readiness, including a valid `revise` or
 `blocked` recommendation or a different requested revision. It retains the
@@ -341,6 +347,13 @@ severity, disposition or evidence under a stable ID. The comparison lists
 changed report-level fields, reports closure readiness for each snapshot and
 rejects ambiguous duplicate finding IDs. A removed finding still needs review.
 Successful comparison means both snapshots could be compared.
+
+Review `remediation_changes` to hand off work across snapshots. It lists
+the tasks that entered the queue, left it or changed owner, severity or
+action while outstanding. Each snapshot uses its own target revision, so
+an unchanged row can enter the queue. An item that left has its latest
+disposition or null if removed. Leaving the queue alone does not establish
+resolution.
 
 ## Model capacity without dispatching work
 

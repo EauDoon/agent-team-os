@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from scripts.inspect_records import (
+    compare_audits,
     compare_plans,
     compare_evidence,
     inspect_audit,
@@ -468,6 +469,40 @@ class InspectionTests(unittest.TestCase):
             report['findings'].append(report['findings'][0])
             after.write_text(json.dumps(report))
             self.assertEqual(inspect('compare-audits', str(original), str(after))[0], 1)
+
+    def test_compare_audit_queues_when_snapshot_or_ownership_changes(self):
+        a = json.loads((ROOT / 'templates/audit-closure.json').read_text())
+        row = a['findings'][0]
+        a.update(recommendation='revise', findings=[row, dict(row, id='work', disposition='open'),
+                                                   dict(row, id='removed', disposition='open')])
+        b = dict(a, target_revision='r3', findings=[row, dict(a['findings'][1], owner='reader')])
+        changes = compare_audits(a, b)['remediation_changes']
+        self.assertEqual(changes['entered'][0]['action'], 'recheck-current-revision')
+        self.assertEqual(changes['left'][0]['id'], 'removed')
+        self.assertIsNone(changes['left'][0]['disposition'])
+        self.assertEqual(changes['updated'][0]['before']['owner'], 'maker')
+        self.assertEqual(changes['updated'][0]['after']['owner'], 'reader')
+        self.assertFalse(any(compare_audits(a, a)['remediation_changes'].values()))
+
+    def test_personal_clearance_cannot_override_global_requirements(self):
+        a = json.loads((ROOT / 'templates/audit-closure.json').read_text())
+        a['recommendation'] = 'revise'
+        a['findings'].append(dict(a['findings'][0], id='work', owner='reader', disposition='open'))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'review.json'
+            path.write_text(json.dumps(a))
+            def check(*flags):
+                cmd = [sys.executable, 'scripts/inspect_records.py', 'audit', str(path), '--require-clear', *flags]
+                return subprocess.run(cmd, cwd=ROOT, capture_output=True).returncode
+
+            self.assertEqual(check('--owner', 'maker'), 0)
+            self.assertEqual(check('--owner', 'reader'), 1)
+            self.assertEqual(check('--owner', 'maker', '--require-ready'), 1)
+            self.assertEqual(check('--owner', 'maker', '--target-revision', 'r3'), 1)
+            self.assertEqual(check(), 1)
+            a['recommendation'] = 'pass'
+            path.write_text(json.dumps(a))
+            self.assertEqual(check('--owner', 'maker'), 1)
 
     def test_invalid_audit_cli_keeps_actionable_queue_with_failure_exit(self):
         with tempfile.TemporaryDirectory() as directory:
