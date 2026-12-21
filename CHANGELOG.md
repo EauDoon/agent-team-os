@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Flag reopened findings across reviews and model the fewest waves needed to handle open assignments within each recipient's limit.
+
 - Replay the combination of holds that blocks one assignment. Compare individual finish times against a delay tolerance across plan revisions.
 - Check evidence through a handoff date and report when supported claims lose the required number of distinct locations.
 

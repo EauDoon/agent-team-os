@@ -494,7 +494,8 @@ def inspect_audit(report: object, target_revision: str | None = None, *, owner: 
             'note': 'Readiness reflects supplied audit bookkeeping, not independent verification or release authority.'}
 
 
-def compare_audits(before: object, after: object, *, require_tracked: bool = False) -> dict:
+def compare_audits(before: object, after: object, *, require_tracked: bool = False,
+                   fail_on_reopen: bool = False) -> dict:
     """Match findings by stable ID and surface the evidence that needs review."""
     # A structurally valid revise/blocked report can be compared. Duplicate
     # finding IDs make correspondence ambiguous even when each row has the right shape.
@@ -521,6 +522,13 @@ def compare_audits(before: object, after: object, *, require_tracked: bool = Fal
                     if key in earlier and task(earlier[key]) != task(row)],
     }
     tracking = {}
+    if fail_on_reopen:
+        # Only a previously current resolution can reopen. New findings,
+        # accepted risks and work already on the queue are separate decisions.
+        tracking['reopened_findings'] = [
+            row for row in queue_changes['entered']
+            if row['id'] in previous and previous[row['id']]['disposition'] == 'resolved'
+        ]
     if require_tracked:
         tracking['untracked_findings'] = [
             {key: row[key] for key in ('id', 'owner', 'severity', 'action')}
@@ -603,9 +611,20 @@ def plan_scope(brief: dict) -> dict:
     return {key: value for key, value in brief.items() if key != 'role_brief_version'}
 
 
+def dispatch_schedule(active: dict, parallel: int, limit: int) -> dict:
+    """Model ready handoffs as equal waves without changing ownership."""
+    ordered = [key for recipient in sorted(active) for key in active[recipient]]
+    peak = max(map(len, active.values()), default=0)
+    # Each bound is necessary. Consecutive tasks for one recipient cycle
+    # through the waves, balancing that load and total load simultaneously.
+    count = max((len(ordered) + parallel - 1) // parallel, (peak + limit - 1) // limit)
+    return {'max_parallel': parallel, 'recipient_limit': limit,
+            'waves': [ordered[index::count] for index in range(count)]}
+
+
 def inspect_dispatch(plan: object, handoffs: list, accepted: list[str] | None = None, *,
                      blocked: list[str] | None = None, require_ready_batch: int | None = None,
-                     recipient_limit: int | None = None) -> dict:
+                     recipient_limit: int | None = None, schedule: bool = False) -> dict:
     """Check dispatched handoffs against the approved routing plan.
 
     Each handoff binds to the assignment whose brief it carries exactly. A brief
@@ -620,6 +639,8 @@ def inspect_dispatch(plan: object, handoffs: list, accepted: list[str] | None = 
         raise RecordError('select an existing ready batch by its one-based number')
     if recipient_limit is not None and (type(recipient_limit) is not int or recipient_limit < 1):
         raise RecordError('recipient limit must be a positive integer')
+    if schedule and (recipient_limit is None or readiness['max_parallel'] is None):
+        raise RecordError('dispatch scheduling needs a recipient limit and plan max_parallel')
     if not isinstance(handoffs, list) or not handoffs:
         raise RecordError('supply at least one handoff')
     if len(handoffs) > MAX_CONNECTION_MESSAGES:
@@ -697,6 +718,8 @@ def inspect_dispatch(plan: object, handoffs: list, accepted: list[str] | None = 
                     active.setdefault(recipient, []).append(key)
             report['recipient_load'] = {'limit': recipient_limit, 'open_assignments': dict(sorted(active.items())),
                                         'over_limit': sorted(k for k, ids in active.items() if len(ids) > recipient_limit)}
+            if schedule and not failures:
+                report['dispatch_schedule'] = dispatch_schedule(active, readiness['max_parallel'], recipient_limit)
     report['failure_count'] = len(failures)
     report['failures'] = failures[:MAX_CONNECTION_FAILURES]
     report['contract_valid'] = not failures
@@ -769,6 +792,8 @@ def main() -> int:
     audit_comparison.add_argument('after', type=Path)
     audit_comparison.add_argument('--require-tracked', action='store_true',
                                   help='exit 1 if an earlier remediation item disappeared without a disposition')
+    audit_comparison.add_argument('--fail-on-reopen', action='store_true',
+                                  help='exit 1 when a resolved finding returns to the remediation queue')
     handoff = commands.add_parser('handoff')
     handoff.add_argument('handoff', type=Path)
     handoff.add_argument('response', type=Path)
@@ -794,6 +819,8 @@ def main() -> int:
                           help='require handoffs for every assignment in one numbered ready batch (first is 1)')
     dispatch.add_argument('--recipient-limit', type=int, metavar='N',
                           help='limit distinct unaccepted assignments per recipient')
+    dispatch.add_argument('--schedule', action='store_true',
+                          help='model waves for open handoffs using --recipient-limit and the plan parallel limit')
     dispatch.add_argument('--accepted', action='append', default=[],
                           help='an assignment whose output the operator accepted; repeat for each')
     dispatch.add_argument('--blocked', action='append', default=[],
@@ -855,7 +882,7 @@ def main() -> int:
                                       expiring_within=args.expiring_within, require_through=args.require_through)
         elif args.command == 'compare-audits':
             result = compare_audits(load_json(args.before), load_json(args.after),
-                                    require_tracked=args.require_tracked)
+                                    require_tracked=args.require_tracked, fail_on_reopen=args.fail_on_reopen)
         elif args.command == 'audit':
             if args.require_clear and args.owner is None:
                 raise RecordError('checking personal remediation requires an owner')
@@ -867,13 +894,15 @@ def main() -> int:
         elif args.command == 'dispatch':
             result = inspect_dispatch(load_json(args.plan), load_records(args.handoffs), args.accepted,
                                       blocked=args.blocked, require_ready_batch=args.require_ready_batch,
-                                      recipient_limit=args.recipient_limit)
+                                      recipient_limit=args.recipient_limit, schedule=args.schedule)
         elif args.command == 'connection':
             result = inspect_connection(load_records(args.messages), args.advertise,
                                         require_closed=args.require_closed)
         else:
             result = inspect_plan(load_json(args.file), args.accepted, blocked=args.blocked, invalidate=args.invalidate)
         ok = result.get('contract_valid', True) and not result.get('untracked_findings')
+        if args.command == 'compare-audits':
+            ok = ok and not result.get('reopened_findings')
         if args.command == 'compare-plans':
             ok = ok and not result.get('task_delays')
         if args.command == 'dispatch':
