@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Require selected claims and their supporting records to remain stable across ledger revisions.
+
 - Find the smallest groups of due dates to renegotiate or the least common shift while protecting named deadlines.
 
 - Recheck open effort cases against each original staffing calendar and flag shortages that return after resolution.

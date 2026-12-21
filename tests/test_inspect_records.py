@@ -225,6 +225,38 @@ class InspectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inspect_evidence(ledger, required_claims=bad)
 
+    def test_gate_selected_claims_against_the_previous_ledger(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = Path(directory) / 'before.json'
+            revised = Path(directory) / 'after.json'
+            ledger = json.loads((ROOT / 'templates/evidence-ledger.json').read_text())
+            ledger['claims'][0].update(status='supported', source_ids=['brief-a'])
+            previous.write_text(json.dumps(ledger), encoding='utf-8')
+
+            def run(*options):
+                revised.write_text(json.dumps(ledger), encoding='utf-8')
+                proc = subprocess.run([sys.executable, str(ROOT / 'scripts/inspect_records.py'),
+                                       'compare-evidence', previous, revised, *options],
+                                      text=True, capture_output=True)
+                return proc.returncode, json.loads(proc.stdout)
+
+            select = ('--require-stable-claim', 'support-hours')
+            ledger['sources'][1]['revision'] = 'next'
+            self.assertEqual(run(*select)[0], 0)
+            ledger['sources'][0]['revision'] = 'changed'
+            self.assertEqual(run('--fail-on-support-loss')[0], 0)
+            code, data = run(*select, '--fail-on-support-loss')
+            self.assertEqual(code, 1)
+            row = data['inspection']['required_claims'][0]
+            self.assertFalse(row['ready'])
+            self.assertTrue(row['needs_recheck'])
+            self.assertEqual(row['review_sources'], ['brief-a'])
+            ledger['sources'][0]['revision'] = 'fixture-1'
+            ledger['claims'][0]['statement'] = 'Revised claim.'
+            self.assertEqual(run(*select)[0], 1)
+            self.assertEqual(run(*select, *select)[0], 1)
+            self.assertEqual(run('--require-stable-claim', 'missing')[0], 1)
+
     def test_support_transitions_distinguish_removals_downgrades_and_gains(self):
         before = json.loads((ROOT / 'templates/evidence-ledger.json').read_text(encoding='utf-8'))
         support = dict(before['claims'][0], status='supported', source_ids=['brief-a'])
