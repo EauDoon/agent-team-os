@@ -198,6 +198,15 @@ and repeat messages for the same assignment count once. Accepted work
 drops out. Either check can fail the command with exit 1 while the handoff
 contract itself remains valid. Neither option sends messages or starts work.
 
+Add `--schedule` to `--recipient-limit 1` to see how to stagger the open
+handoffs without changing owners. The plan must define `max_parallel`.
+Read `dispatch_schedule.waves` in order. Each wave lists the assignment IDs
+that can fit together under both limits. Look up their owners in `recipients`.
+The model uses the fewest equal waves and assumes each wave finishes before
+the next. Missing handoffs remain in `undispatched_ready`. Accepted work
+drops out and invalid handoffs produce no schedule. An overloaded recipient
+still causes exit 1 until the actual open load falls within the limit.
+
 A handoff binds to the assignment whose `brief` equals its `role_brief`
 exactly. `role_brief_version` is ignored on both sides; every other field,
 including `prohibited_actions`, counts. The inspection fails when:
@@ -405,6 +414,14 @@ Missing items return exit 1 with the previous owner, severity and action in
 `untracked_findings`. The queue includes stale resolutions. A formerly resolved
 item with current evidence can disappear without failing this check.
 Use `audit --require-ready` separately to check current closure.
+
+Use `compare-audits previous.json current.json --fail-on-reopen` to find
+earlier resolutions that need attention again. A changed target revision
+can return a resolved finding to the queue even if its row is identical.
+The command exits 1 and lists each such ID, current owner, severity and
+next action in `reopened_findings`. A new ID, an earlier accepted risk or
+an item already awaiting work does not trigger this check. Combine it with
+`--require-tracked` to check for missing work in the same comparison.
 
 ## Replan after a correction
 
