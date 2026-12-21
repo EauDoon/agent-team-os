@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Check one owner for outstanding work and compare remediation queues across review revisions.
+
 - Trace plan rechecks to upstream edits and forecast how a revision changes the remaining schedule.
 
 - Check dispatch coverage for a ready batch and limit each recipient's open assignments.
