@@ -90,9 +90,10 @@ def inspect_plan(plan: object, accepted: list[str] | None = None, *, blocked: li
             'note': 'Readiness means dependency acceptance only; it does not authorize or start work.'}
 
 
-def inspect_capacity(plan: object, *, accepted=None, blocked=None, workers=None, focus=None):
+def inspect_capacity(plan: object, *, accepted=None, blocked=None, workers=None, focus=None,
+                     invalidate=None, release_impact=False):
     """Unit-duration DAG what-if. Report a feasible schedule, never claim optimal makespan."""
-    readiness = inspect_plan(plan, accepted, blocked=blocked)
+    readiness = inspect_plan(plan, accepted, blocked=blocked, invalidate=invalidate)
     if workers is not None and (type(workers) is not int or not 1 <= workers <= 64):
         raise RecordError('workers must be between 1 and 64')
     assignments = {r['id']: r for r in plan['assignments']}
@@ -147,7 +148,23 @@ def inspect_capacity(plan: object, *, accepted=None, blocked=None, workers=None,
     focus_row = None if focus is None else {
         'id': focus, 'prerequisites': sorted(ancestors[focus]), 'dependent_outputs': [
             {'assignment': n, 'output': assignments[n]['output']} for n in sorted(descendants[focus])]}
-    return {'model': 'unit-wave/v1', 'scope': 'unaccepted, unheld work; no jobs started',
+    extra = {}
+    if invalidate:
+        extra['invalidated'] = readiness['invalidated']
+    if release_impact:
+        # A single release frees exactly those tasks with just that one hold in their ancestry.
+        blockers = set(readiness['blocked'])
+        accepted_ids = set(readiness['accepted'])
+        releases = {n: {'returns_to_scope': [], 'immediately_ready': []} for n in readiness['blocked']}
+        for n in sorted(held):
+            causes = blockers & (ancestors[n] | {n})
+            if len(causes) == 1:
+                row = releases[next(iter(causes))]
+                row['returns_to_scope'].append(n)
+                if deps[n] <= accepted_ids:
+                    row['immediately_ready'].append(n)
+        extra['release_impact'] = releases
+    return {**extra, 'model': 'unit-wave/v1', 'scope': 'unaccepted, unheld work; no jobs started',
             'held': sorted(held), 'remaining_in_scope': len(active),
             'completes_all_unaccepted': not held, 'requested_workers': workers,
             'cap_used': cap, 'declared_cap': budget_cap,
@@ -565,6 +582,10 @@ def main() -> int:
     capacity.add_argument('--focus')
     capacity.add_argument('--accepted', action='append', default=[])
     capacity.add_argument('--blocked', action='append', default=[])
+    capacity.add_argument('--invalidate', action='append', default=[], metavar='ID',
+                          help='reopen an accepted assignment and its accepted dependents before scheduling')
+    capacity.add_argument('--release-impact', action='store_true',
+                          help='show which assignments would return if each hold alone were lifted')
     comparison = commands.add_parser('compare-plans')
     comparison.add_argument('before', type=Path)
     comparison.add_argument('after', type=Path)
@@ -636,7 +657,8 @@ def main() -> int:
                 result['current_plan'] = inspect_plan(after, sorted(accepted - removed - reopened))
         elif args.command == 'capacity':
             result = inspect_capacity(load_json(args.file), accepted=args.accepted, blocked=args.blocked,
-                                      workers=args.workers, focus=args.focus)
+                                      workers=args.workers, focus=args.focus,
+                                      invalidate=args.invalidate, release_impact=args.release_impact)
         elif args.command == 'compare-evidence':
             before, after = load_json(args.before), load_json(args.after)
             result = compare_evidence(before, after, include_support=args.fail_on_support_loss)

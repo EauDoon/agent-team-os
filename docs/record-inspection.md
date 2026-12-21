@@ -327,3 +327,23 @@ Missing items return exit 1 with the previous owner, severity and action in
 `untracked_findings`. The queue includes stale resolutions. A formerly resolved
 item with current evidence can disappear without failing this check.
 Use `audit --require-ready` separately to check current closure.
+
+## Replan after a correction
+
+```sh
+python3 scripts/inspect_records.py capacity templates/routing-plan.json --accepted requirements --accepted build --invalidate requirements
+python3 scripts/inspect_records.py capacity templates/routing-plan.json --blocked requirements --blocked build --release-impact
+```
+
+The first command reopens requirements and its accepted dependent build.
+Both appear in `invalidated`. All three tasks return to the schedule, one
+per wave. Repeat `--invalidate` for distinct accepted IDs. A separate hold
+on reopened work keeps it out of the schedule.
+
+The second command models lifting each named hold independently. Lifting
+build alone frees nothing because requirements remains blocked. Lifting
+requirements alone makes only requirements ready. Read `returns_to_scope`
+for all tasks freed from holds, including those still waiting for prerequisites.
+`immediately_ready` includes only those whose dependencies are already
+accepted, before applying a worker limit. The original schedule stays intact.
+Neither command changes the plan or dispatches work.
