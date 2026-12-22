@@ -182,6 +182,12 @@ finish within the window. Use each role once with a count of 1 to 64.
 forecast returns `incomplete_forecast` and no start ranges. Both commands
 are read-only. Neither reserves slots or shifts existing assignments.
 
+For work that can pause, add `--split` to `fit-work`. The earliest plan
+uses every available wave until the requested duration is covered. Every
+segment still needs all roles together. If time runs out, `shortfall`
+counts missing waves and `segments` is null. An incomplete forecast
+cannot establish either a plan or a shortfall.
+
 ## Compare handoffs and exception owners
 
 Read one saved revision without editing the workspace.
@@ -198,6 +204,9 @@ shows its reason and a null finish. Use `review-transfer` for the full changes
 to a specific destination.
 
 `owner-impact` models clearing all open keys for one owner at a time.
+Add `--together ops qa` to model those owners jointly. Supply at least two
+distinct owners with open exceptions. The preview lists all selected keys
+and any overlapping holds left by other owners. No exception is resolved.
 `newly_scheduled` lists work that could then resume and `remaining_holds`
 shows overlapping keys. `joint_tasks` lists tasks that need multiple owners
 to clear direct or inherited holds. Staffing or approval can still prevent
