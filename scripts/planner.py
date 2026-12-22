@@ -922,7 +922,7 @@ def fit_work(args, roles, intervals, complete):
         demand[role] = int(count)
     result = {'duration': args.duration, 'need': demand}
     if not complete:
-        return {**result, 'status': 'incomplete_forecast', 'start_ranges': None}
+        return {**result, 'status': 'incomplete_forecast', 'segments' if args.split else 'start_ranges': None}
     runs = []
     for row in intervals:
         if (sum(demand.values()) > row['workers_free'] or
@@ -932,6 +932,17 @@ def fit_work(args, roles, intervals, complete):
             runs[-1][1] = row['last']
         else:
             runs.append([row['first'], row['last']])
+    if args.split:
+        remaining = args.duration
+        segments = []
+        for first, last in runs:
+            length = min(remaining, last - first + 1)
+            segments.append([first, first + length - 1])
+            remaining -= length
+            if not remaining:
+                break
+        return {**result, 'status': 'no_fit' if remaining else 'fits',
+                'segments': None if remaining else segments, 'shortfall': remaining}
     starts = [[a, b - args.duration + 1] for a, b in runs if b - a + 1 >= args.duration]
     return {**result, 'status': 'fits' if starts else 'no_fit', 'start_ranges': starts}
 
@@ -967,7 +978,7 @@ def resolution_impact(before, after, keys):
     return {'remaining_holds': remaining, 'newly_scheduled': scheduled}
 
 
-def owner_impact(state):
+def owner_impact(state, together=None):
     before = forecast(state)
     groups, tasks = {}, {}
     for key, affected in before['exception_impact'].items():
@@ -975,6 +986,13 @@ def owner_impact(state):
         groups.setdefault(owner, set()).add(key)
         for task in affected:
             tasks.setdefault(task, set()).add(owner)
+    if together is not None:
+        if len(together) < 2 or len(set(together)) != len(together) or not set(together) <= groups.keys():
+            raise RecordError('select two or more distinct owners with open exceptions')
+        keys = set().union(*(groups[owner] for owner in together))
+        remaining = {k: v for k, v in state['exceptions'].items() if k not in keys}
+        after = forecast({**state, 'exceptions': remaining})
+        return {'together': sorted(together), 'selected': sorted(keys), **resolution_impact(before, after, keys)}
     owners = []
     for owner, keys in sorted(groups.items()):
         remaining = {k: v for k, v in state['exceptions'].items() if k not in keys}
@@ -1013,7 +1031,7 @@ def run(args):
         if args.command == 'transfer-options':
             return {'scenario': name, 'revision': revision, **transfer_options(state, args.assignment)}
         if args.command == 'owner-impact':
-            return {'scenario': name, 'revision': revision, **owner_impact(state)}
+            return {'scenario': name, 'revision': revision, **owner_impact(state, args.together)}
         if args.command in ('preview-estimates', 'apply-estimates'):
             return estimates(db, args, name, revision, state)
         if args.command in ('effort-room', 'outage-starts'):
@@ -1357,7 +1375,10 @@ def parser():
         sub[key].add_argument('--first', type=int, required=True, help='first future wave')
         sub[key].add_argument('--last', type=int, required=True, help='last usable wave, inclusive')
     sub['fit-work'].add_argument('--need', nargs=2, action='append', required=True, metavar=('ROLE', 'COUNT'))
-    sub['fit-work'].add_argument('--duration', type=int, required=True, help='consecutive waves needed')
+    sub['fit-work'].add_argument('--duration', type=int, required=True, help='waves needed')
+    sub['fit-work'].add_argument('--split', action='store_true', help='find the earliest plan allowing interruptions')
+    sub['owner-impact'].add_argument('--together', nargs='+', metavar='OWNER',
+                                     help='preview lifting all open exceptions for these owners together')
     for key in ('acceptance-queue', 'signoff-for', 'owner-impact', 'target-timing', 'transfer-options', 'capacity-calendar', 'fit-work'):
         sub[key].add_argument('--revision', type=int, required=True, help='pinned planning revision')
     for key in ('review-transfer', 'transfer-role'):

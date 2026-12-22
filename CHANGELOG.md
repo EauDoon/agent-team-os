@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Fit interruptible work around existing commitments and preview the combined effect of clearing several owners' holds.
+
 - Flag reopened findings across reviews and model the fewest waves needed to handle open assignments within each recipient's limit.
 
 - Replay the combination of holds that blocks one assignment. Compare individual finish times against a delay tolerance across plan revisions.

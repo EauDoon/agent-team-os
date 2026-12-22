@@ -127,6 +127,37 @@ class PlannerCLI(unittest.TestCase):
         self.call(*args, '--first', 5, '--last', 4, ok=False)
         self.assertEqual(self.db.read_bytes(), original)
 
+    def test_split_fit_pauses_for_outage_and_never_offers_an_incomplete_plan(self):
+        self.edit(1, 'workers', 2)
+        self.edit(2, 'outage', 'Maker', 6, 6)
+        self.edit(3, 'open', 'design', 'hold', '--owner', 'ops')
+        original = self.db.read_bytes()
+        args = ('fit-work', '--first', 4, '--last', 8, '--need', 'Analyst', 1, '--need', 'Maker', 1)
+        self.assertEqual(self.call(*args, '--revision', 3, '--duration', 4)['status'], 'no_fit')
+        report = self.call(*args, '--revision', 3, '--duration', 4, '--split')
+        self.assertEqual(report['segments'], [[4, 5], [7, 8]])
+        self.assertEqual(self.call(*args, '--revision', 3, '--duration', 3, '--split')['segments'], [[4, 5], [7, 7]])
+        short = self.call(*args, '--revision', 3, '--duration', 5, '--split')
+        self.assertEqual((short['status'], short['segments'], short['shortfall']), ('no_fit', None, 1))
+        self.assertIsNone(self.call(*args, '--revision', 4, '--duration', 1, '--split')['segments'])
+        self.assertEqual(self.db.read_bytes(), original)
+
+    def test_combined_owners_release_only_work_without_other_holds(self):
+        self.edit(1, 'open', 'design', 'a', '--owner', 'ops')
+        self.edit(2, 'open', 'build', 'b', '--owner', 'qa')
+        self.edit(3, 'open', 'review', 'c', '--owner', 'editor')
+        original = self.db.read_bytes()
+        args = ('owner-impact', '--revision')
+        self.assertTrue(all('review' not in r['newly_scheduled'] for r in self.call(*args, 3)['owners']))
+        both = ('--together', 'ops', 'qa')
+        self.assertEqual(self.call(*args, 3, *both)['newly_scheduled'], ['build', 'design', 'review'])
+        blocked = self.call(*args, 4, *both)
+        self.assertEqual(blocked['newly_scheduled'], ['build', 'design'])
+        self.assertEqual(blocked['remaining_holds'], {'c': ['review']})
+        for other in ('ops', 'unknown'):
+            self.call(*args, 3, '--together', 'ops', other, ok=False)
+        self.assertEqual(self.db.read_bytes(), original)
+
     def test_fit_work_respects_shared_workers_and_contiguous_ranges(self):
         self.edit(1, 'workers', 2)
         self.edit(2, 'outage', 'Maker', 6, 6)
