@@ -1,0 +1,105 @@
+{
+  "plan_version": "agent-team-plan/v0.1",
+  "objective": "Design a support workflow for four fictional request categories: billing, access, defects and feature requests.",
+  "completion_test": "Every category has an owner, a response goal, a handoff rule and an exception path, and each one survives a walk-through.",
+  "route": "team",
+  "delegation_reason": "Mapping, design and testing need different evidence, and the walk-through should not be done by the designer.",
+  "assignments": [
+    {
+      "id": "map",
+      "output": "current-state-map",
+      "depends_on": [],
+      "write_resources": [],
+      "brief": {
+        "role": "Scout",
+        "access_scope": "Read scenario.md only.",
+        "task": "Map each request category to its actors, entry point, handoffs and missing facts.",
+        "evidence": "Facts from scenario.md, each with its section.",
+        "output_contract": "A map with one entry per category, and a separate list of open questions. Keep facts and unknowns apart.",
+        "stop_condition": "Stop when all supplied facts are placed. Report a gap when a category has no entry point."
+      }
+    },
+    {
+      "id": "requirements",
+      "output": "design-requirements",
+      "depends_on": [
+        "map"
+      ],
+      "write_resources": [],
+      "brief": {
+        "role": "Analyst",
+        "access_scope": "Read the current-state map and goals.md.",
+        "task": "Find the failure points, unclear ownership and avoidable handoffs, and turn them into design requirements.",
+        "evidence": "The map and the goals. Tie every requirement to one of them.",
+        "output_contract": "A ranked list of requirements, each with its reason and a check that would show it is met.",
+        "stop_condition": "Stop when each failure point has a requirement or a stated reason to leave it. Report a gap when goals conflict."
+      }
+    },
+    {
+      "id": "design",
+      "output": "workflow-spec",
+      "depends_on": [
+        "requirements"
+      ],
+      "write_resources": [
+        "workflow.md"
+      ],
+      "brief": {
+        "role": "Maker",
+        "access_scope": "Read the requirements and scenario.md. Write only workflow.md.",
+        "task": "Write the future workflow: states, transitions, owners and exception handling for each category.",
+        "evidence": "The ranked requirements. Name the requirement each element answers.",
+        "output_contract": "workflow.md: one section per category, then an acceptance checklist that maps to the requirements.",
+        "stop_condition": "Stop when every requirement has an element or a documented gap. Report blocked if a requirement needs a decision from the request owner."
+      }
+    },
+    {
+      "id": "replies",
+      "output": "reply-templates",
+      "depends_on": [
+        "requirements"
+      ],
+      "write_resources": [
+        "replies.md"
+      ],
+      "brief": {
+        "role": "Maker",
+        "access_scope": "Read the requirements, goals.md and scenario.md. Write only replies.md.",
+        "task": "Draft a first-reply template for each category and one for a missed response goal.",
+        "evidence": "The response goals in goals.md and the tone examples in scenario.md.",
+        "output_contract": "replies.md: five short templates with the facts an agent must fill in marked clearly.",
+        "stop_condition": "Stop when each category has one template. Report a gap when a template would promise something the goals do not cover.",
+        "prohibited_actions": [
+          "Send a message to anyone."
+        ]
+      }
+    },
+    {
+      "id": "walk-through",
+      "output": "walk-through-findings",
+      "depends_on": [
+        "map",
+        "requirements",
+        "design",
+        "replies"
+      ],
+      "write_resources": [],
+      "brief": {
+        "role": "Auditor",
+        "access_scope": "Read scenario.md and every output. Read-only.",
+        "task": "Walk one normal, one ambiguous and one exception case through the workflow for each category.",
+        "evidence": "scenario.md, workflow.md, replies.md and the acceptance checklist.",
+        "output_contract": "A result for each of the twelve cases with the step where it failed, then pass or revise.",
+        "stop_condition": "Stop when all twelve cases have a result. Report a gap for a case that scenario.md cannot describe."
+      }
+    }
+  ],
+  "budget": {
+    "work_unit": "One bounded role attempt, including review and corrections.",
+    "total_work_units": 9,
+    "review_reserve": 2,
+    "max_assignments": 5,
+    "max_parallel": 2,
+    "max_correction_rounds": 1
+  }
+}

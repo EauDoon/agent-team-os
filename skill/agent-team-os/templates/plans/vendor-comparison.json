@@ -1,0 +1,101 @@
+{
+  "plan_version": "agent-team-plan/v0.1",
+  "objective": "Compare three fictional vendors, Alder, Birch and Cedar, and recommend one for a small support team.",
+  "completion_test": "Every conclusion in the comparison points to a claim in a vendor brief, or is marked unsupported.",
+  "route": "team",
+  "delegation_reason": "Each brief is read without sight of the others, so one vendor cannot set the frame for the rest, and the reviewer did not write the comparison.",
+  "assignments": [
+    {
+      "id": "read-alder",
+      "output": "alder-claims",
+      "depends_on": [],
+      "write_resources": [],
+      "brief": {
+        "role": "Scout",
+        "access_scope": "Read quotes/alder.md only. Do not open the other vendor briefs or the web.",
+        "task": "Extract what the Alder brief claims about each criterion: functional fit, implementation effort, responsiveness, reliability and exit effort.",
+        "evidence": "Exact statements from the Alder brief, each with its section.",
+        "output_contract": "A table with one row per claim: criterion, claim, section, and whether the brief supports it or only asserts it. Do not rank or recommend.",
+        "stop_condition": "Stop when every criterion has a row or is marked missing. If the brief is unreadable, report blocked."
+      }
+    },
+    {
+      "id": "read-birch",
+      "output": "birch-claims",
+      "depends_on": [],
+      "write_resources": [],
+      "brief": {
+        "role": "Scout",
+        "access_scope": "Read quotes/birch.md only. Do not open the other vendor briefs or the web.",
+        "task": "Extract what the Birch brief claims about each criterion: functional fit, implementation effort, responsiveness, reliability and exit effort.",
+        "evidence": "Exact statements from the Birch brief, each with its section.",
+        "output_contract": "A table with one row per claim: criterion, claim, section, and whether the brief supports it or only asserts it. Do not rank or recommend.",
+        "stop_condition": "Stop when every criterion has a row or is marked missing. If the brief is unreadable, report blocked."
+      }
+    },
+    {
+      "id": "read-cedar",
+      "output": "cedar-claims",
+      "depends_on": [],
+      "write_resources": [],
+      "brief": {
+        "role": "Scout",
+        "access_scope": "Read quotes/cedar.md only. Do not open the other vendor briefs or the web.",
+        "task": "Extract what the Cedar brief claims about each criterion: functional fit, implementation effort, responsiveness, reliability and exit effort.",
+        "evidence": "Exact statements from the Cedar brief, each with its section.",
+        "output_contract": "A table with one row per claim: criterion, claim, section, and whether the brief supports it or only asserts it. Do not rank or recommend.",
+        "stop_condition": "Stop when every criterion has a row or is marked missing. If the brief is unreadable, report blocked."
+      }
+    },
+    {
+      "id": "compare",
+      "output": "comparison",
+      "depends_on": [
+        "read-alder",
+        "read-birch",
+        "read-cedar"
+      ],
+      "write_resources": [
+        "comparison.md"
+      ],
+      "brief": {
+        "role": "Analyst",
+        "access_scope": "Read the three claim tables and request.md. Write only comparison.md.",
+        "task": "Compare the vendors on the five criteria, explain the tradeoffs and recommend one.",
+        "evidence": "Claims from the three tables. Cite the vendor and section for each one you use.",
+        "output_contract": "comparison.md: a matrix of the five criteria, the reasoning for the recommendation, the assumptions behind it, and what would change it.",
+        "stop_condition": "Stop when each conclusion cites a claim or is marked unsupported. If two claims conflict and the tables cannot settle it, report a gap.",
+        "prohibited_actions": [
+          "Contact a vendor."
+        ]
+      }
+    },
+    {
+      "id": "review",
+      "output": "review-findings",
+      "depends_on": [
+        "read-alder",
+        "read-birch",
+        "read-cedar",
+        "compare"
+      ],
+      "write_resources": [],
+      "brief": {
+        "role": "Auditor",
+        "access_scope": "Read request.md, the three briefs in quotes/, the claim tables and comparison.md. Read-only.",
+        "task": "Check whether comparison.md answers the request and whether its citations say what it claims they say.",
+        "evidence": "Open the cited section for every claim the recommendation depends on.",
+        "output_contract": "A list of findings, each with the claim, what the source says and how much it matters. Finish with pass or revise.",
+        "stop_condition": "Stop when every claim behind the recommendation has been checked once. Report a gap for a source you cannot open."
+      }
+    }
+  ],
+  "budget": {
+    "work_unit": "One bounded role attempt, including review and corrections.",
+    "total_work_units": 9,
+    "review_reserve": 2,
+    "max_assignments": 5,
+    "max_parallel": 3,
+    "max_correction_rounds": 1
+  }
+}

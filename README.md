@@ -1,4 +1,4 @@
-<p align="center"><img src=".github/assets/banner.svg" alt="Agent Team, an LLM skill. A wire format and tool pack for bounded, evidence-backed multi-role work: a versioned role-brief contract, an interop specification, and Python checks for authored JSON. Shown as a graph of roles where the link that closes a dependency cycle lights red." width="100%"></p>
+<p align="center"><img src=".github/assets/banner.svg" alt="Agent Team, an LLM skill. Split work across AI agents without losing track of who does what. Shown as a graph of roles where the link that closes a loop in the order of work lights red." width="100%"></p>
 
 # Agent Team
 
@@ -6,34 +6,61 @@
 [![license](https://img.shields.io/github/license/EauDoon/agent-team-os)](https://github.com/EauDoon/agent-team-os/blob/main/LICENSE)
 [![last commit](https://img.shields.io/github/last-commit/EauDoon/agent-team-os)](https://github.com/EauDoon/agent-team-os)
 
-Give each specialist a clear job, the evidence to use, and a point to stop. Agent Team supplies a shared format for briefs and handoffs. Your host runs the agents and controls their access; installing this skill does neither.
+Split work across AI agents without losing track of who does what. Agent Team is an LLM skill, a folder of instructions that your agent loads, with a set of offline tools. It turns a plan into briefs, the written instructions for each agent. It shows which briefs can go out now, and it has you accept each output before the next agent builds on it.
 
-## Quick start
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/board-dark.png">
+  <img src=".github/assets/board-light.png" alt="The plan board. Four roles in three waves: an accepted Analyst, a Maker and a Writer that are ready to send, and a waiting Auditor. The Maker's full brief is open beside the map." width="100%">
+</picture>
 
-**Copy into the assistant where you want to use the skill:**
+It works with any agent that reads skills. Your host, the app that runs your agents such as Claude Code or Codex, starts them and controls their access. Agent Team does neither.
 
-```text
-Set up Agent Team from https://github.com/EauDoon/agent-team-os for this
-project. Read skill/agent-team-os/SKILL.md. Check which instruction format
-and project location my assistant supports, then adapt the setup before
-saving. Keep the six required brief fields. Use it when work needs distinct
-specialist handoffs or a handoff must be checked; skip simple solo tasks.
-If automatic selection isn't supported, tell me how to say “use Agent Team.”
-Don't overwrite existing instructions, dispatch work, or grant new access.
-```
-
-For a first brief, try: **“Use Agent Team to brief one reviewer on whether our launch checklist covers failed payments. Have them return the missing cases and their sources.”**
-
-### Package and install
-
-The installed skill is instructions only. For the optional tools, use Python 3.11+ from a reviewed checkout. Install into an existing project, then compare the copy:
+## Install
 
 ```sh
-python3 scripts/install_skill.py --project path/to/project
-python3 scripts/install_skill.py --project path/to/project --compare
+npx skills add EauDoon/agent-team-os
 ```
 
-The installer writes to `.agents/skills/agent-team-os/` and refuses to replace an existing installation. Templates, schemas, and tools stay in the source package. Before using a release such as `agent-team-2.9.0.zip`, follow [package verification](docs/package-verification.md). Native automatic routing is [not verified](evals/README.md).
+That uses the open source [skills](https://github.com/vercel-labs/skills) installer, which finds the folder your agent reads. Without Node, use Python 3.11 or later and a copy of this repository:
+
+```sh
+git clone https://github.com/EauDoon/agent-team-os
+cd agent-team-os
+python3 scripts/install_skill.py --project path/to/project
+python3 scripts/install_skill.py --project path/to/project --host claude-code
+```
+
+The first install command writes `.agents/skills/agent-team-os/`, which Codex and many other agents read. The second is for Claude Code and writes `.claude/skills/agent-team-os/`. Neither replaces an existing copy. Add `--compare` to check a copy against this source.
+
+Then ask for it by name:
+
+> Use Agent Team to plan a comparison of three vendors from the files in `quotes/`. Show me the plan before you send anything.
+
+The host decides when to load a skill on its own. Automatic selection is [not verified](evals/README.md).
+
+## Use it without an agent host
+
+Clone or download this repository, then open `docs/board.html` from that folder in a browser. It is one offline page: draw the plan, clear the checks, copy each brief and mark outputs as accepted. See the [plan board guide](docs/plan-board.md).
+
+In a terminal, from the repository folder and with no packages to install, check a plan, print its briefs, record an accepted output and save the page:
+
+```sh
+python3 scripts/team.py status templates/plans/internal-tool.json
+python3 scripts/team.py briefs templates/plans/internal-tool.json
+python3 scripts/team.py briefs templates/plans/internal-tool.json --accepted checks --input checks=checks.md
+python3 scripts/team.py board templates/plans/internal-tool.json --accepted checks --input checks=checks.md --output board.html
+```
+
+Copy one of the three [starter plans](templates/plans) to begin your own.
+
+## What the checks catch
+
+- Two roles that would write the same file, or a folder and a file inside it.
+- A loop in the order of work, or a role that needs an output nobody produces.
+- A missing brief field, an unknown field or a duplicate output.
+- Notes on weak wording, such as an open-ended access scope or a stop condition that says only "when done".
+
+A passing plan is well formed. It can still be the wrong plan, and a role boundary is not a security boundary.
 
 ## The role brief contract
 
@@ -46,17 +73,14 @@ The installer writes to `.agents/skills/agent-team-os/` and refuses to replace a
 | Output contract | What should they return, in what form, and to whom? |
 | Stop condition | What counts as done, blocked, or outside scope? |
 
-Start with the [brief template](templates/role-brief.md), then check the authored JSON against the [schema](schemas/role-brief.schema.json). To try the tools on a shipped example:
-
-```sh
-python3 scripts/check.py plan templates/routing-plan.json --json
-```
+A brief works when someone who knows nothing else could do the job and know when to stop. The skill includes [weak and strong wording for each field](skill/agent-team-os/references/briefs.md).
 
 ## Go further
 
-- [Operator quickstart](docs/operator-quickstart.md): check a plan, evidence ledger or audit. A valid record doesn't establish truth or authorize action.
-- [Architecture map](docs/architecture.html): open it from a checkout or extracted package to explore contracts and checkers offline.
-- [Planning workspace](docs/planning-workspace.md): compare staffing, deadlines and blockers without dispatching work.
-- [Connect specification](connect.md): exchange task, result and refusal records with another host.
+- [Operator quickstart](docs/operator-quickstart.md): record sources, hand work over and close a review, from start to finish.
+- [Planning workspace](docs/planning-workspace.md): compare staffing, deadlines and blockers.
+- [Connect specification](connect.md): exchange requests, handoffs, status and results with another agent system.
+- [Tool list](docs/showcase.md#operator-tools) and [architecture map](docs/architecture.html).
+- [Package verification](docs/package-verification.md): build `agent-team-2.9.0.zip` from source you reviewed and compare every byte. The [releases page](https://github.com/EauDoon/agent-team-os/releases) lists the archives that were published.
 
-[Provenance](PROVENANCE.md) · [MIT License](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Provenance](PROVENANCE.md) · [MIT License](LICENSE)

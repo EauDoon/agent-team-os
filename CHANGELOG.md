@@ -13,6 +13,12 @@ identifies the package built from that revision.
 
 ### Added
 
+- Open the plan board, one offline page, to draw a routing plan, clear its checks, copy the ready briefs and mark outputs as accepted. It runs the same checks and writes the same brief text as the new `scripts/team.py`, which adds `status`, `briefs` and `board` commands.
+
+- Start from one of three complete plans in `templates/plans/`.
+
+- Install the skill for Claude Code with `scripts/install_skill.py --host claude-code`. The default stays `.agents/skills`.
+
 - Set a maximum pause for split work and stop a paired evaluation on lost passes even when overall scores tie.
 
 - Include overdue sources in handoff refresh plans and flag increases in severity for continuing remediation work.
@@ -121,7 +127,13 @@ identifies the package built from that revision.
 
 - [Collective output signoff](docs/collective-signoff.md) pins completion evidence for a selected cohort and accepts every reviewed output in one guarded decision. Operators can inspect the downstream dependency gates that decision clears.
 
+### Changed
+
+- The skill folder now carries the tools, schemas, templates and board that its instructions name, so an installed copy works alone. `scripts/sync_skill.py` refreshes the copies and `scripts/validate.py` fails when one is stale. The instructions give a six-step workflow, wording advice for each field and a path for hosts without Python.
+
 ### Fixed
+
+- The authoring guide reused file names that earlier commands on the page had written, so its last example failed when followed from the top. A test now runs every command on that page.
 
 - Staffing reconciliation now uses a corrected completion date even when repeated reports had placed the same finish earlier.
 
