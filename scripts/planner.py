@@ -921,6 +921,10 @@ def fit_work(args, roles, intervals, complete):
             raise RecordError('request each known role once with a count from 1 to 64')
         demand[role] = int(count)
     result = {'duration': args.duration, 'need': demand}
+    if args.max_gap is not None:
+        if not args.split or not 0 <= args.max_gap <= 2**53 - 1:
+            raise RecordError('a nonnegative maximum gap requires split work')
+        result['max_gap'] = args.max_gap
     if not complete:
         return {**result, 'status': 'incomplete_forecast', 'segments' if args.split else 'start_ranges': None}
     runs = []
@@ -933,16 +937,22 @@ def fit_work(args, roles, intervals, complete):
         else:
             runs.append([row['first'], row['last']])
     if args.split:
-        remaining = args.duration
+        remaining = best_shortfall = args.duration
         segments = []
         for first, last in runs:
+            # An excessive pause discards the entire earlier chain. Within a
+            # chain, taking each available wave gives the earliest finish.
+            if segments and args.max_gap is not None and first - segments[-1][1] - 1 > args.max_gap:
+                best_shortfall = min(best_shortfall, remaining)
+                remaining = args.duration
+                segments = []
             length = min(remaining, last - first + 1)
             segments.append([first, first + length - 1])
             remaining -= length
             if not remaining:
                 break
         return {**result, 'status': 'no_fit' if remaining else 'fits',
-                'segments': None if remaining else segments, 'shortfall': remaining}
+                'segments': None if remaining else segments, 'shortfall': min(best_shortfall, remaining)}
     starts = [[a, b - args.duration + 1] for a, b in runs if b - a + 1 >= args.duration]
     return {**result, 'status': 'fits' if starts else 'no_fit', 'start_ranges': starts}
 
@@ -1376,6 +1386,7 @@ def parser():
         sub[key].add_argument('--last', type=int, required=True, help='last usable wave, inclusive')
     sub['fit-work'].add_argument('--need', nargs=2, action='append', required=True, metavar=('ROLE', 'COUNT'))
     sub['fit-work'].add_argument('--duration', type=int, required=True, help='waves needed')
+    sub['fit-work'].add_argument('--max-gap', type=int, help='maximum idle waves between split segments')
     sub['fit-work'].add_argument('--split', action='store_true', help='find the earliest plan allowing interruptions')
     sub['owner-impact'].add_argument('--together', nargs='+', metavar='OWNER',
                                      help='preview lifting all open exceptions for these owners together')

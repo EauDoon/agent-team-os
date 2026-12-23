@@ -106,6 +106,12 @@ unverified current check, in suite order. A failed check that was already
 failing remains in the full results. An empty queue alone cannot establish
 that every check passed.
 
+Add `--require-no-regressions` to exit 1 when a solo pass becomes failed
+or unverified. Gains on another check cannot cancel the loss. The report
+is still available, including with `--output`. Review `lost_passes` in JSON
+or read the count and changed checks in Markdown. Existing failures do
+not trigger this option on their own.
+
 Look at `usage_increases` to identify the largest increases in tokens and
 seconds separately. Ties keep suite order. Each task's `usage_change` shows
 the signed difference, current minus solo, including decreases. This can

@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Set a maximum pause for split work and stop a paired evaluation on lost passes even when overall scores tie.
+
 - Include overdue sources in handoff refresh plans and flag increases in severity for continuing remediation work.
 
 - Fit interruptible work around existing commitments and preview the combined effect of clearing several owners' holds.

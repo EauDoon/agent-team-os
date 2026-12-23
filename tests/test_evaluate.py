@@ -52,6 +52,31 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(sum(task['passed_check_difference_current_minus_solo'] for task in result['tasks']),
                          result['passed_check_difference_current_minus_solo'])
 
+    def test_lost_pass_gate_preserves_the_report_even_when_totals_tie(self):
+        rows = self.run['records']
+        rows[0]['checks'] = ['pass', 'fail']
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'run.json'
+            target = Path(directory) / 'review.md'
+            command = [sys.executable, 'scripts/evaluate.py', str(path), '--require-no-regressions']
+            for current in ('fail', 'unverified', 'pass'):
+                rows[1]['checks'] = [current, 'pass']
+                path.write_text(json.dumps(self.run), encoding='utf-8')
+                run = subprocess.run(command, cwd=ROOT, capture_output=True)
+                result = json.loads(run.stdout)
+                self.assertEqual(run.returncode, int(current != 'pass'))
+                self.assertEqual(result['ok'], current == 'pass')
+                if current != 'pass':
+                    self.assertEqual(result['passed_check_difference_current_minus_solo'], 0)
+                    self.assertEqual(result['lost_passes'][0]['current'], current)
+            rows[1]['checks'] = ['fail', 'unverified']
+            path.write_text(json.dumps(self.run), encoding='utf-8')
+            exported = subprocess.run([*command, '--format', 'markdown', '--output', str(target)],
+                                      cwd=ROOT, capture_output=True)
+            self.assertEqual(exported.returncode, 1)
+            self.assertEqual(json.loads(exported.stdout)['lost_passes'], 1)
+            self.assertIn('Previously passing checks lost: 1', target.read_text(encoding='utf-8'))
+
     def test_offsetting_passes_keep_regressions_and_unknown_results_visible(self):
         rows = self.run['records']
         rows[0]['checks'] = ['pass', 'fail']

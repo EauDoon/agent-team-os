@@ -188,6 +188,11 @@ segment still needs all roles together. If time runs out, `shortfall`
 counts missing waves and `segments` is null. An incomplete forecast
 cannot establish either a plan or a shortfall.
 
+Add `--split --max-gap 2` when at most two idle waves may separate
+segments. The planner starts again after longer pauses and returns the
+earliest complete fit. A zero gap requires consecutive waves. On a miss,
+`shortfall` counts waves missing from the longest usable chain.
+
 ## Compare handoffs and exception owners
 
 Read one saved revision without editing the workspace.
