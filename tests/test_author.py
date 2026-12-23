@@ -1,4 +1,7 @@
 import json
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -84,6 +87,25 @@ class AuthorTests(unittest.TestCase):
             result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 1)
             self.assertFalse(missing.exists())
+
+    def test_the_authoring_guide_works_from_top_to_bottom(self):
+        guide = (ROOT / 'docs/authoring.md').read_text(encoding='utf-8')
+        lines = [line for block in re.findall(r'```sh\n(.*?)```', guide, re.S) for line in block.splitlines()]
+        self.assertGreater(len(lines), 10)
+        with tempfile.TemporaryDirectory() as directory:
+            for folder in ('scripts', 'schemas', 'templates'):
+                shutil.copytree(ROOT / folder, Path(directory) / folder, ignore=shutil.ignore_patterns('__pycache__'))
+            shutil.copy2(ROOT / 'VERSION', directory)
+            for line in lines:
+                words = shlex.split(line)
+                with self.subTest(command=line):
+                    if words[0] == 'mkdir':
+                        (Path(directory) / words[1]).mkdir()
+                        continue
+                    self.assertEqual(words[0], 'python3')
+                    result = subprocess.run([sys.executable, *words[1:]], cwd=directory, capture_output=True,
+                                            text=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def brief(self):
         return compose_brief('Maker', 'Supplied files only.', 'Build a fictional tool.',

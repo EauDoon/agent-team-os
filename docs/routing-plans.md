@@ -25,7 +25,8 @@ other roles can return proposed changes for that owner. A sequential ownership
 transfer needs a revised plan after the first owner stops.
 
 The checker cannot establish that the delegation benefit is real or that the
-execution environment enforces the brief. Review both before dispatch. After
+execution environment enforces the brief. Review both before dispatch. To turn a
+checked plan into briefs, use [the plan board or `team.py`](plan-board.md). After
 dispatch, [check the handoffs against the plan](record-inspection.md#check-dispatched-handoffs-against-the-plan)
 to confirm each carries its approved brief unchanged, to one owner, in
 dependency order.

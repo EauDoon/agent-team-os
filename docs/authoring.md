@@ -32,7 +32,7 @@ role is started and no message is sent. Module invocation via
 When a checked routing plan already contains the brief, avoid manual retyping:
 
 ```sh
-python3 scripts/author.py plan-brief templates/routing-plan.json --assignment build --output brief.json
+python3 scripts/author.py plan-brief templates/routing-plan.json --assignment build --output build-brief.json
 ```
 
 The entire plan must conform before extraction. The assignment ID must match
@@ -112,16 +112,18 @@ Repeat `--evidence-basis ID`, `--assumption TEXT` and `--risk TEXT` as needed.
 ### An authored exchange
 
 These commands write a complete connection that the
-[connection inspector](record-inspection.md#check-a-whole-connection) accepts:
+[connection inspector](record-inspection.md#check-a-whole-connection) accepts.
+They use a new folder, because no command replaces a file:
 
 ```sh
-python3 scripts/author.py request --version agent-team-connect/v0.2 --from initiator --to orchestrator --message-id m1 --correlation-id c1 --objective "Compare the supplied briefs." --completion-test "Every conclusion cites a brief." --require bounded-scope --offer evidence-trace --output request.json
-python3 scripts/author.py response --version agent-team-connect/v0.2 --request request.json --advertise bounded-scope --advertise evidence-trace --message-id m2 --output response.json
-python3 scripts/author.py plan-brief templates/routing-plan.json --assignment requirements --output brief.json
-python3 scripts/author.py handoff --version agent-team-connect/v0.2 --from orchestrator --to analyst-1 --message-id m3 --correlation-id c1 --brief brief.json --evidence brief-a.txt --output handoff.json
-python3 scripts/author.py status --version agent-team-connect/v0.2 --from analyst-1 --to orchestrator --message-id m4 --correlation-id c1 --state done --evidence-inspected brief-a.txt --output status.json
-python3 scripts/author.py result --version agent-team-connect/v0.2 --from orchestrator --to initiator --message-id m5 --correlation-id c1 --summary "Acceptance checks are ready." --satisfied yes --response response.json --output result.json
-python3 scripts/inspect_records.py connection request.json response.json handoff.json status.json result.json --advertise bounded-scope --advertise evidence-trace --require-closed
+mkdir exchange
+python3 scripts/author.py request --version agent-team-connect/v0.2 --from initiator --to orchestrator --message-id m1 --correlation-id c1 --objective "Compare the supplied briefs." --completion-test "Every conclusion cites a brief." --require bounded-scope --offer evidence-trace --output exchange/request.json
+python3 scripts/author.py response --version agent-team-connect/v0.2 --request exchange/request.json --advertise bounded-scope --advertise evidence-trace --message-id m2 --output exchange/response.json
+python3 scripts/author.py plan-brief templates/routing-plan.json --assignment requirements --output exchange/brief.json
+python3 scripts/author.py handoff --version agent-team-connect/v0.2 --from orchestrator --to analyst-1 --message-id m3 --correlation-id c1 --brief exchange/brief.json --evidence brief-a.txt --output exchange/handoff.json
+python3 scripts/author.py status --version agent-team-connect/v0.2 --from analyst-1 --to orchestrator --message-id m4 --correlation-id c1 --state done --evidence-inspected brief-a.txt --output exchange/status.json
+python3 scripts/author.py result --version agent-team-connect/v0.2 --from orchestrator --to initiator --message-id m5 --correlation-id c1 --summary "Acceptance checks are ready." --satisfied yes --response exchange/response.json --output exchange/result.json
+python3 scripts/inspect_records.py connection exchange/request.json exchange/response.json exchange/handoff.json exchange/status.json exchange/result.json --advertise bounded-scope --advertise evidence-trace --require-closed
 ```
 
 The existing v0.1 validation contract remains unchanged.

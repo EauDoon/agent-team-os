@@ -1,8 +1,10 @@
 # Operator quickstart
 
 Use only the records the task needs. A simple self-contained task can stay solo
-with a concise inline brief. The skill is instruction-only; the optional Python
-tools read local files, check records and print results.
+with a concise inline brief. The skill holds instructions and the few Python
+tools they name. Every tool reads local files, checks records and prints results.
+To go from a plan to finished briefs, start with [the plan board and
+`team.py`](plan-board.md).
 
 Use Python 3.11 or later; CI targets 3.11 and 3.14 on Linux and Windows. Creating
 records, receipts, or reports uses exclusive same-directory hard links, so the
@@ -78,7 +80,8 @@ interrupted runs, shared inputs and independent scoring evidence.
 Before installation, [compare package bytes with reviewed source](package-verification.md).
 The check, inspection and authoring tools never install the skill.
 `scripts/install_skill.py` installs it only into a project you name, never
-replaces an existing skill, and grants no permissions. Keep production access,
+replaces an existing skill, and grants no permissions. Use `--host claude-code`
+for Claude Code, which reads `.claude/skills`. Keep production access,
 transport authentication and enforcement in the deployment environment.
 
 ## Troubleshooting

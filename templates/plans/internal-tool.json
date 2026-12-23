@@ -1,0 +1,92 @@
+{
+  "plan_version": "agent-team-plan/v0.1",
+  "objective": "Build a small fictional work-item tracker that adds, lists and filters items with a title, owner, status and note.",
+  "completion_test": "Every acceptance check passes on the delivered revision, or is reported as an open gap.",
+  "route": "team",
+  "delegation_reason": "The checks are fixed before the build starts, and the reviewer did not write the code.",
+  "assignments": [
+    {
+      "id": "checks",
+      "output": "acceptance-checks",
+      "depends_on": [],
+      "write_resources": [
+        "checks.md"
+      ],
+      "brief": {
+        "role": "Analyst",
+        "access_scope": "Read request.md and constraints.md. Write only checks.md.",
+        "task": "Turn request.md into testable checks and edge cases.",
+        "evidence": "The four required fields and the listing and filtering behaviour in request.md, and the limits in constraints.md.",
+        "output_contract": "checks.md: numbered checks, each with an input and the expected result, including an empty title and an unknown status.",
+        "stop_condition": "Stop when every requested behaviour has a check. Report a gap when the request does not say what should happen."
+      }
+    },
+    {
+      "id": "build",
+      "output": "tracker",
+      "depends_on": [
+        "checks"
+      ],
+      "write_resources": [
+        "src",
+        "tests"
+      ],
+      "brief": {
+        "role": "Maker",
+        "access_scope": "Read checks.md and constraints.md. Write only in src and tests.",
+        "task": "Build the smallest tracker that meets the checks and add an automated test for each one.",
+        "evidence": "checks.md. Name the check that each test covers.",
+        "output_contract": "Working code in src, tests in tests, and the output of the last test run.",
+        "stop_condition": "Stop when all tests pass. Report blocked if a check cannot be met without wider access.",
+        "prohibited_actions": [
+          "Add a network call.",
+          "Publish or deploy the tool."
+        ]
+      }
+    },
+    {
+      "id": "usage",
+      "output": "usage-notes",
+      "depends_on": [
+        "checks"
+      ],
+      "write_resources": [
+        "docs"
+      ],
+      "brief": {
+        "role": "Writer",
+        "access_scope": "Read checks.md. Write only in docs.",
+        "task": "Write a one-page guide for someone who has never seen the tracker.",
+        "evidence": "The behaviour in checks.md. Mark anything that needs the finished tool to confirm.",
+        "output_contract": "docs/usage.md: how to add, list and filter items, and what each error means.",
+        "stop_condition": "Stop when each check a user can see is explained. Report a gap when behaviour is undecided."
+      }
+    },
+    {
+      "id": "review",
+      "output": "review-findings",
+      "depends_on": [
+        "checks",
+        "build",
+        "usage"
+      ],
+      "write_resources": [],
+      "brief": {
+        "role": "Auditor",
+        "access_scope": "Read request.md and every output, and run the tests. Read-only for all files.",
+        "task": "Verify each check yourself on the delivered revision and compare the guide with what the tool does.",
+        "evidence": "checks.md, the source, a test run you started, and docs/usage.md.",
+        "output_contract": "A result for each check with how you reproduced it, the findings, then pass or revise.",
+        "stop_condition": "Stop when every check and edge case has a result. Report a gap for anything you could not run."
+      }
+    }
+  ],
+  "budget": {
+    "work_unit": "One bounded role attempt, including review and corrections.",
+    "total_work_units": 8,
+    "review_reserve": 2,
+    "max_assignments": 4,
+    "max_parallel": 2,
+    "max_correction_rounds": 1
+  }
+}

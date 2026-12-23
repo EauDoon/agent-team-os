@@ -27,7 +27,10 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_SOURCE = 'skill/agent-team-os/'
-SKILL_TARGET = ('.agents', 'skills', 'agent-team-os')
+SKILL_NAME = 'agent-team-os'
+# Where each host looks for project skills. Codex and most other agents read
+# `.agents/skills`; Claude Code reads only `.claude/skills`.
+HOST_FOLDERS = {'agents': '.agents', 'claude-code': '.claude'}
 MAX_SKILL_FILE_BYTES = 1024 * 1024
 GENERIC_ERROR = 'skill could not be installed or compared; name an existing project directory'
 
@@ -82,15 +85,23 @@ def _rollback(created: list[Path]) -> None:
             pass
 
 
-def install(project: Path, root: Path = ROOT) -> dict:
-    """Copy the skill into ``<project>/.agents/skills/agent-team-os``, creating only new entries."""
+def skill_target(host: str) -> tuple[str, ...]:
+    if host not in HOST_FOLDERS:
+        raise RecordError('unknown host')
+    return (HOST_FOLDERS[host], 'skills', SKILL_NAME)
+
+
+def install(project: Path, root: Path = ROOT, *, host: str = 'agents') -> dict:
+    """Copy the skill into the host's project skills folder, creating only new entries."""
     base = project_root(project)
+    target_parts = skill_target(host)
+    folder_name = '/'.join(target_parts[:-1])
     files = skill_files(root)
     version = package_version(root)
     created: list[Path] = []
     try:
         parent = base
-        for name in SKILL_TARGET[:-1]:
+        for name in target_parts[:-1]:
             parent = parent / name
             try:
                 os.mkdir(parent)
@@ -98,12 +109,12 @@ def install(project: Path, root: Path = ROOT) -> dict:
             except FileExistsError:
                 pass
             if not parent.is_dir():
-                raise RecordError('the .agents and .agents/skills paths must be directories')
+                raise RecordError(f'{target_parts[0]} and {folder_name} must be directories')
             # A symlink or junction resolves elsewhere. Refuse it before creating
             # anything below it, so nothing is written outside the named project.
             if not same_path(parent.resolve(strict=True), parent):
-                raise RecordError('the .agents/skills directory must not redirect outside the project')
-        destination = parent / SKILL_TARGET[-1]
+                raise RecordError(f'{folder_name} must not redirect outside the project')
+        destination = parent / target_parts[-1]
         try:
             os.mkdir(destination)
         except FileExistsError:
@@ -145,11 +156,11 @@ def _installed_entries(destination: Path) -> tuple[dict[str, Path], list[str]]:
     return files, others
 
 
-def compare(project: Path, root: Path = ROOT) -> dict:
+def compare(project: Path, root: Path = ROOT, *, host: str = 'agents') -> dict:
     """Compare an installed skill with this package's skill files. Reads only."""
     base = project_root(project)
     expected = dict(skill_files(root))
-    destination = base.joinpath(*SKILL_TARGET)
+    destination = base.joinpath(*skill_target(host))
     report = {'destination': str(destination), 'package_version': package_version(root), 'installed': False,
               'identical': [], 'changed': [], 'missing': [], 'extra': [], 'not_regular': []}
     try:
@@ -172,6 +183,8 @@ def compare(project: Path, root: Path = ROOT) -> dict:
             report['not_regular'].append(relative)
         else:
             report['missing'].append(relative)
+    # Python caches left by running a tool are extra too: Python can run a cached
+    # file in place of the source beside it, so an unread one is not identical.
     report['extra'] = sorted(set(installed) - set(expected))
     report['not_regular'] = sorted(set(report['not_regular']) | (set(others) - set(expected)))
     report['ok'] = not (report['changed'] or report['missing'] or report['extra'] or report['not_regular'])
@@ -182,12 +195,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_version_flag(parser)
     parser.add_argument('--project', type=Path, required=True,
-                        help='an existing project directory; the skill goes to .agents/skills/agent-team-os in it')
+                        help='an existing project directory')
+    parser.add_argument('--host', choices=sorted(HOST_FOLDERS), default='agents',
+                        help='agents (default) uses .agents/skills, which Codex and many others read; '
+                             'claude-code uses .claude/skills')
     parser.add_argument('--compare', action='store_true',
                         help='read only: compare an installed skill with this package and exit 0 only if identical')
     args = parser.parse_args()
     try:
-        result = compare(args.project) if args.compare else install(args.project)
+        action = compare if args.compare else install
+        result = action(args.project, host=args.host)
     except RecordError as exc:
         print(json.dumps({'ok': False, 'error': GENERIC_ERROR, **exc.details()}))
         return 1

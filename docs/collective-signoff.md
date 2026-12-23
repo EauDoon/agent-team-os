@@ -52,7 +52,7 @@ The acceptance receipt records the reviewing revision, common acceptance wave, s
 
 ## Recover and test a blocked signoff
 
-Restore revision 4 to return both outputs to their prior acceptance state. The earlier decision remains in history. Its portable forecast uses the existing acceptance operation. Workspace and portable formats stay readable by the released 2.9 planner and recipient.
+Restore revision 4 to return both outputs to their prior acceptance state. The earlier decision remains in history. Its portable forecast uses the existing acceptance operation. Workspace and portable formats stay readable by the 2.9.0 planner and recipient.
 
 ```sh
 python3 scripts/planner.py signoff.sqlite restore 4 --expect 5 --actor lead --reason "Rehearse a withheld approval"
