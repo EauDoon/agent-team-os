@@ -81,6 +81,6 @@ A brief works when someone who knows nothing else could do the job and know when
 - [Planning workspace](docs/planning-workspace.md): compare staffing, deadlines and blockers.
 - [Connect specification](connect.md): exchange requests, handoffs, status and results with another agent system.
 - [Tool list](docs/showcase.md#operator-tools) and [architecture map](docs/architecture.html).
-- [Package verification](docs/package-verification.md): build `agent-team-2.9.0.zip` from source you reviewed and compare every byte. The [releases page](https://github.com/EauDoon/agent-team-os/releases) lists the archives that were published.
+- [Package verification](docs/package-verification.md): build `agent-team-2.10.0.zip` from source you reviewed and compare every byte. The [releases page](https://github.com/EauDoon/agent-team-os/releases) lists the archives that were published.
 
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Provenance](PROVENANCE.md) · [MIT License](LICENSE)
