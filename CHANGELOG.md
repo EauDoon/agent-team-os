@@ -13,6 +13,8 @@ identifies the package built from that revision.
 
 ### Added
 
+- Include overdue sources in handoff refresh plans and flag increases in severity for continuing remediation work.
+
 - Fit interruptible work around existing commitments and preview the combined effect of clearing several owners' holds.
 
 - Flag reopened findings across reviews and model the fewest waves needed to handle open assignments within each recipient's limit.

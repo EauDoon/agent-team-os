@@ -226,6 +226,43 @@ class InspectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             inspect_evidence(ledger, min_locators=1)
 
+    def test_handoff_collects_overdue_and_upcoming_work_only_for_selected_claims(self):
+        ledger = json.loads((ROOT / 'templates/evidence-ledger.json').read_text())
+        ledger['claims'][0]['status'] = 'supported'
+        ledger['sources'][1]['inspected_on'] = '11-09-2026'
+        ledger['sources'].append(dict(ledger['sources'][0], id='unused'))
+        options = dict(max_age_days=2, required_claims=['support-hours'], expiring_within=3,
+                       require_through='14-09-2026')
+        report = inspect_evidence(ledger, as_of='12-09-2026', **options)
+        self.assertEqual(report['refresh_plan'], [
+            {'id': 'brief-a', 'days_until_stale': 0, 'claim_ids': ['support-hours']},
+            {'id': 'brief-b', 'days_until_stale': 2, 'claim_ids': ['support-hours']}])
+        self.assertFalse(report['required_claims'][0]['ready'])
+        self.assertEqual([row['id'] for row in report['freshness']['expiring_sources']], ['brief-b'])
+        later = inspect_evidence(ledger, as_of='13-09-2026', **options)
+        self.assertEqual([row['days_until_stale'] for row in later['refresh_plan']], [-1, 1])
+
+    def test_stop_on_continuing_escalations_only(self):
+        report = json.loads((ROOT / 'templates/audit-closure.json').read_text())
+        report['recommendation'] = 'revise'
+        item = report['findings'][0]
+        item.update(disposition='open', severity='minor', checked_revision='', recheck_evidence='')
+        higher = dict(item, severity='blocking', owner='second')
+        revised = dict(report, findings=[higher, dict(higher, id='new')])
+        for before, after in [(revised, report), (report, report)]:
+            self.assertEqual(compare_audits(before, after, fail_on_escalation=True)['escalated_findings'], [])
+        with tempfile.TemporaryDirectory() as folder:
+            a, b = Path(folder) / 'a', Path(folder) / 'b'
+            a.write_text(json.dumps(report), encoding='utf-8')
+            b.write_text(json.dumps(revised), encoding='utf-8')
+            cmd = [sys.executable, 'scripts/inspect_records.py', 'compare-audits', a, b, '--fail-on-reopen']
+            self.assertEqual(subprocess.run(cmd, cwd=ROOT, capture_output=True).returncode, 0)
+            run = subprocess.run([*cmd, '--fail-on-escalation'], cwd=ROOT, capture_output=True)
+            self.assertEqual(run.returncode, 1)
+            changes = json.loads(run.stdout)['inspection']['escalated_findings']
+            self.assertEqual([c['after']['id'] for c in changes], [item['id']])
+            self.assertEqual(changes[0]['after']['owner'], 'second')
+
     def test_selected_handoff_distinguishes_today_from_the_first_stale_day(self):
         ledger = json.loads((ROOT / 'templates/evidence-ledger.json').read_text())
         claim = ledger['claims'][0]
