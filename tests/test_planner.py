@@ -127,6 +127,20 @@ class PlannerCLI(unittest.TestCase):
         self.call(*args, '--first', 5, '--last', 4, ok=False)
         self.assertEqual(self.db.read_bytes(), original)
 
+    def test_bound_split_interruptions_and_find_later_available_chain(self):
+        self.edit(1, 'workers', 2)
+        self.edit(2, 'outage', 'Maker', 6, 8)
+        original = self.db.read_bytes()
+        args = ('fit-work', '--first', 4, '--need', 'Maker', 1, '--duration', 3, '--revision', 3)
+        self.call(*args, '--last', 10, '--max-gap', 1, ok=False)
+        self.call(*args, '--last', 10, '--split', '--max-gap', -1, ok=False)
+        options = (*args, '--split', '--max-gap')
+        self.assertEqual(self.call(*options, 3, '--last', 10)['segments'], [[4, 5], [9, 9]])
+        short = self.call(*options, 2, '--last', 9)
+        self.assertEqual((short['status'], short['shortfall'], short['segments']), ('no_fit', 1, None))
+        self.assertEqual(self.call(*options, 0, '--last', 11)['segments'], [[9, 11]])
+        self.assertEqual(self.db.read_bytes(), original)
+
     def test_split_fit_pauses_for_outage_and_never_offers_an_incomplete_plan(self):
         self.edit(1, 'workers', 2)
         self.edit(2, 'outage', 'Maker', 6, 6)
