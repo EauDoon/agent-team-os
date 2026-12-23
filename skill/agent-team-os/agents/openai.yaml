@@ -1,7 +1,7 @@
 interface:
   display_name: "Agent Team"
-  short_description: "Six-field role briefs and connect contracts for delegated work"
-  default_prompt: "Use $agent-team-os to draft a six-field role brief and check it against the shipped schema before handing it off."
+  short_description: "Plan a multi-agent task, check it and send a clear brief to each role"
+  default_prompt: "Use $agent-team-os to split this task into roles, check the plan and give me the first briefs to send."
 
 policy:
   allow_implicit_invocation: true

@@ -12,6 +12,8 @@ Contributions should improve clarity, generality, or verification without making
 - Keep examples fictional and limited to the three documented scenario categories.
 - Avoid identifying details, sensitive data, external assets, and runtime dependencies.
 - Add every new file under `conformance/`, `docs/`, `evals/`, `examples/`, `schemas/`, `scripts/`, `skill/` or `templates/` to `package-manifest.json`; `scripts/validate.py` fails when a distributable file is left out.
+- After a change to a file that the skill folder also carries, to the plan schema or to a starter plan, run `python3 scripts/sync_skill.py`. `scripts/validate.py` fails while a copy is stale.
+- Keep the plan board and `scripts/team.py` in step. `tests/test_plan_board.py` runs both on the same plans.
 - Write skill instructions in concise imperative language.
 
 ## Change process

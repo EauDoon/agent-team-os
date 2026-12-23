@@ -39,8 +39,12 @@ SHA-256, source version and file count. Exit status 0 means verification passed;
 1 means it failed. Installation remains a separate explicit action: extract the
 verified archive into a fresh directory and run its
 `scripts/install_skill.py --project path/to/project`, which copies only the
-skill files into a new `.agents/skills/agent-team-os` directory. See
-[package and install](../README.md#package-and-install).
+skill files into a new `.agents/skills/agent-team-os` directory, or into
+`.claude/skills/agent-team-os` with `--host claude-code`. See
+[install](../README.md#install). Running a tool in the installed folder can leave
+`scripts/__pycache__`. `--compare` reports it as extra, because Python can run a
+cached file in place of the source beside it. Delete that folder and compare
+again.
 
 A checksum downloaded beside an archive detects accidental corruption but does
 not independently authenticate its publisher; see

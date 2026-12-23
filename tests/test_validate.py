@@ -13,7 +13,9 @@ from unittest.mock import patch
 from scripts.contracts import violations
 from scripts.package import files_for, version_for
 from scripts.package import main as package_main
+from scripts.sync_skill import BUNDLED, sync
 from scripts.validate import Checker, _display_path, schema_problems
+from scripts.sync_skill import BUNDLED, sync
 from scripts.validate import main as validate_main
 
 
@@ -932,8 +934,32 @@ class ValidateTests(unittest.TestCase):
         checker = Checker(Path(__file__).resolve().parents[1])
         checker.check_skill_references()
         self.assertEqual(checker.failures, [])
-        self.assertIn("SKILL.md reference exists: scripts/validate.py", checker.checks)
+        self.assertIn("SKILL.md reference exists: docs/board.html", checker.checks)
         self.assertIn("skill metadata does not advertise coordination", checker.checks)
+
+    def test_installed_skill_must_hold_what_it_names_and_be_current(self) -> None:
+        source = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative in BUNDLED:
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source / relative, root / relative)
+            sync(root)
+            skill = root / "skill/agent-team-os"
+            (skill / "references").mkdir()
+            (skill / "SKILL.md").write_text("Run `scripts/team.py`. Read [more](references/more.md).\n", encoding="utf-8")
+            (skill / "references/more.md").write_text("Run `python3 scripts/check.py`.\n", encoding="utf-8")
+            checker = Checker(root)
+            checker.check_generated_copies()
+            self.assertEqual(checker.failures, [])
+            (skill / "references/more.md").write_text("Run `python3 scripts/planner.py`.\n", encoding="utf-8")
+            (skill / "VERSION").write_text("0.0.0\n", encoding="utf-8")
+            checker = Checker(root)
+            checker.check_generated_copies()
+            self.assertEqual(checker.failures, [
+                "run scripts/sync_skill.py; stale: skill/agent-team-os/VERSION",
+                "installed skill holds what it names: skill/agent-team-os/references/more.md -> scripts/planner.py",
+            ])
 
     def negotiation_root(self, root: Path) -> None:
         source = Path(__file__).resolve().parents[1]

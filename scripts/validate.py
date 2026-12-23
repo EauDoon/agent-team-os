@@ -13,10 +13,12 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
 try:
+    from .sync_skill import SKILL, stale
     from .contracts import KEYWORDS as SCHEMA_KEYWORDS, keyword_value_problems, violations as schema_violations
     from .version import add_version_flag
     from .workflows import BASELINE_CAPABILITIES, RecordError, connection_report, negotiate, refusal_text_violations
 except ImportError:
+    from sync_skill import SKILL, stale
     from contracts import KEYWORDS as SCHEMA_KEYWORDS, keyword_value_problems, violations as schema_violations
     from version import add_version_flag
     from workflows import BASELINE_CAPABILITIES, RecordError, connection_report, negotiate, refusal_text_violations
@@ -939,6 +941,28 @@ class Checker:
                 f"connect.md {label} examples form a conforming connection",
             )
 
+    def check_generated_copies(self) -> None:
+        """Hold the bundled skill files and the board's embedded data to their sources.
+
+        An installed skill folder has only its own files, so every path that
+        SKILL.md and its references name must exist inside that folder.
+        """
+        try:
+            outdated = stale(self.root)
+        except (OSError, ValueError) as exc:
+            self.ok(False, f"generated copies are readable: {type(exc).__name__}")
+            return
+        self.ok(not outdated, "generated copies are current" if not outdated
+                else "run scripts/sync_skill.py; stale: " + ", ".join(outdated))
+        skill_root = self.root / SKILL
+        pages = [skill_root / "SKILL.md", *sorted((skill_root / "references").glob("*.md"))]
+        for page in pages:
+            named = set(re.findall(r"(?:\bSKILL_FOLDER/|(?<![\w/.-]))((?:docs|references|schemas|scripts|templates)/[\w./-]*\w)",
+                                   self.read_text(page) or ""))
+            for reference in sorted(named):
+                self.ok((skill_root / reference).exists(),
+                        f"installed skill holds what it names: {_display_path(page, self.root)} -> {reference}")
+
     def check_skill_references(self) -> None:
         """Hold SKILL.md path references and the skill metadata to the package.
 
@@ -1069,6 +1093,7 @@ class Checker:
         self.check_frontmatter(skill)
         self.check_manifest()
         self.check_skill_references()
+        self.check_generated_copies()
         self.check_fields("SKILL.md", skill)
         self.check_fields("role brief template", template)
         self.check_fields("routing examples", examples)
