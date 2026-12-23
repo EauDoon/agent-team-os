@@ -11,6 +11,8 @@ identifies the package built from that revision.
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-23
+
 ### Added
 
 - Open the plan board, one offline page, to draw a routing plan, clear its checks, copy the ready briefs and mark outputs as accepted. It runs the same checks and writes the same brief text as the new `scripts/team.py`, which adds `status`, `briefs` and `board` commands.
@@ -130,6 +132,8 @@ identifies the package built from that revision.
 ### Changed
 
 - The skill folder now carries the tools, schemas, templates and board that its instructions name, so an installed copy works alone. `scripts/sync_skill.py` refreshes the copies and `scripts/validate.py` fails when one is stale. The instructions give a six-step workflow, wording advice for each field and a path for hosts without Python.
+
+- The release workflow also accepts a tag that was created by publishing a release on the GitHub page. It then sets the notes and uploads the archive to that release.
 
 ### Fixed
 
@@ -626,7 +630,8 @@ v0.2, and every other contract keep their acceptance behavior. See
 - Added deterministic packaging and checksum generation.
 - Added CI and PowerShell or Bash installation guidance.
 
-[Unreleased]: https://github.com/EauDoon/agent-team-os/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/EauDoon/agent-team-os/compare/v2.10.0...HEAD
+[2.10.0]: https://github.com/EauDoon/agent-team-os/releases/tag/v2.10.0
 [0.6.0]: https://github.com/EauDoon/agent-team-os/releases/tag/v0.6.0
 [0.5.0]: https://github.com/EauDoon/agent-team-os/releases/tag/v0.5.0
 [0.1.1]: https://github.com/EauDoon/agent-team-os/releases/tag/v0.1.1
