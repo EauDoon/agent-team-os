@@ -13,6 +13,9 @@ from scripts.workflows import RecordError
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / 'skill/agent-team-os'
+SHIPPED = sorted(entry.removeprefix('skill/agent-team-os/')
+                 for entry in json.loads((ROOT / 'package-manifest.json').read_text(encoding='utf-8'))
+                 if entry.startswith('skill/agent-team-os/'))
 
 
 def link_directory(link: Path, target: Path) -> bool:
@@ -38,6 +41,10 @@ def tree(path: Path) -> list[str]:
     return sorted(item.relative_to(path).as_posix() for item in path.rglob('*'))
 
 
+def files(path: Path) -> list[str]:
+    return [name for name in tree(path) if (path / name).is_file()]
+
+
 class InstallSkillTests(unittest.TestCase):
     def test_install_copies_exactly_the_skill_files(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -46,15 +53,53 @@ class InstallSkillTests(unittest.TestCase):
             destination = project / '.agents/skills/agent-team-os'
             self.assertEqual(Path(result['destination']), destination.resolve())
             self.assertEqual(result['package_version'], package_version())
-            self.assertEqual([item['path'] for item in result['files']], ['SKILL.md', 'agents/openai.yaml'])
+            self.assertEqual([item['path'] for item in result['files']], SHIPPED)
             for item in result['files']:
                 source = (SKILL / item['path']).read_bytes()
                 self.assertEqual((destination / item['path']).read_bytes(), source)
                 self.assertEqual(item['bytes'], len(source))
-            self.assertEqual(tree(project), ['.agents', '.agents/skills', '.agents/skills/agent-team-os',
-                                             '.agents/skills/agent-team-os/SKILL.md',
-                                             '.agents/skills/agent-team-os/agents',
-                                             '.agents/skills/agent-team-os/agents/openai.yaml'])
+            self.assertEqual([entry.name for entry in project.iterdir()], ['.agents'])
+            self.assertEqual(files(destination), SHIPPED)
+
+    def test_claude_code_host_uses_its_own_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            install(project, host='claude-code')
+            self.assertEqual([entry.name for entry in project.iterdir()], ['.claude'])
+            self.assertEqual(files(project / '.claude/skills/agent-team-os'), SHIPPED)
+            self.assertTrue(compare(project, host='claude-code')['ok'])
+            self.assertFalse(compare(project)['installed'])
+            install(project)
+            self.assertTrue(compare(project)['ok'])
+            with self.assertRaises(RecordError):
+                install(project, host='elsewhere')
+
+    def test_an_installed_copy_works_without_the_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            install(project, host='claude-code')
+            skill = project / '.claude/skills/agent-team-os'
+            starter = 'templates/plans/internal-tool.json'
+            for arguments in (['scripts/team.py', '--version'], ['scripts/team.py', 'status', starter, '--strict'],
+                              ['scripts/team.py', 'briefs', starter],
+                              ['scripts/team.py', 'board', starter, '--output', str(project / 'board.html')],
+                              ['scripts/check.py', 'evidence', 'templates/evidence-ledger.json'],
+                              ['scripts/check.py', 'audit', 'templates/audit-closure.json'],
+                              ['scripts/inspect_records.py', 'compare-plans', starter, starter]):
+                with self.subTest(arguments=arguments):
+                    result = subprocess.run([sys.executable, *arguments], cwd=skill, capture_output=True, text=True,
+                                            encoding='utf-8', timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_cached_module_is_never_called_identical(self):
+        # Python can run a cache in place of the reviewed source beside it.
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            cache = Path(install(project)['destination']) / 'scripts/__pycache__'
+            cache.mkdir()
+            (cache / 'check.cpython-313.pyc').write_bytes(b'planted')
+            report = compare(project)
+            self.assertEqual((report['ok'], report['extra']), (False, ['scripts/__pycache__/check.cpython-313.pyc']))
 
     def test_existing_skill_is_never_replaced(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -128,7 +173,7 @@ class InstallSkillTests(unittest.TestCase):
             destination = project / '.agents/skills/agent-team-os'
             same = compare(project)
             self.assertTrue(same['ok'])
-            self.assertEqual(same['identical'], ['SKILL.md', 'agents/openai.yaml'])
+            self.assertEqual(same['identical'], SHIPPED)
             (destination / 'SKILL.md').write_bytes(b'edited')
             (destination / 'agents/openai.yaml').unlink()
             (destination / 'notes.txt').write_bytes(b'local')
@@ -136,7 +181,8 @@ class InstallSkillTests(unittest.TestCase):
             report = compare(project)
             self.assertFalse(report['ok'])
             self.assertEqual((report['changed'], report['missing'], report['extra'], report['identical']),
-                             (['SKILL.md'], ['agents/openai.yaml'], ['notes.txt'], []))
+                             (['SKILL.md'], ['agents/openai.yaml'], ['notes.txt'],
+                              [name for name in SHIPPED if name not in ('SKILL.md', 'agents/openai.yaml')]))
             self.assertEqual(tree(project), before)
             (destination / 'agents').rmdir()
             (destination / 'agents').write_bytes(b'')
@@ -174,8 +220,8 @@ class InstallSkillTests(unittest.TestCase):
             result = subprocess.run([sys.executable, str(extracted / 'scripts/install_skill.py'),
                                      '--project', str(project)], capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual([path for path, _ in skill_files(extracted)], ['SKILL.md', 'agents/openai.yaml'])
-            for relative in ('SKILL.md', 'agents/openai.yaml'):
+            self.assertEqual([path for path, _ in skill_files(extracted)], SHIPPED)
+            for relative in SHIPPED:
                 self.assertEqual((project / '.agents/skills/agent-team-os' / relative).read_bytes(),
                                  (SKILL / relative).read_bytes())
 

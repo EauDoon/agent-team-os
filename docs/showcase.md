@@ -7,12 +7,15 @@ those records locally. It does not coordinate work: the host runtime that
 consumes the skill decides when to delegate, which roles exist and how results
 are assembled.
 
-The skill ships as instruction-only files (`skill/agent-team-os/`) and a small
-set of Python standard-library tools under `scripts/`. There are no runtime
+The skill (`skill/agent-team-os/`) carries its instructions and the tools they
+name, so an installed copy works alone. The full set of Python standard-library
+tools is under `scripts/`. There are no runtime
 dependencies, no package manager, and no remote calls.
 
 ## What it brings
 
+- A [plan board](plan-board.md) and a matching command that turn a checked plan
+  into complete briefs, wave by wave.
 - A six-field role brief (Role, Access scope, Task, Evidence, Output contract,
   Stop condition) that a host can check before any handoff.
 - A versioned connect envelope for requests, handoffs, status, results and
@@ -64,6 +67,7 @@ made.
 
 | Tool | Local outcome |
 | --- | --- |
+| `scripts/team.py` | Show waves and ready work, print the briefs to send, or save the plan as one offline page. |
 | `scripts/validate.py` | Contract, conformance, manifest and link checks for the public package. |
 | `scripts/check.py brief`, `connect`, `plan`, `evidence`, `audit` | Validate authored JSON and routing plans before handoff. |
 | `scripts/author.py` | Compose complete briefs and every v0.2 connect message, including negotiated responses and results. |
@@ -75,7 +79,8 @@ made.
 | `scripts/packet.py` | Check related records and create or verify exact-byte receipts. |
 | `scripts/package.py` | Build a deterministic ZIP plus SHA-256 checksum. |
 | `scripts/verify_package.py` | Compare a built ZIP against reviewed source bytes before extraction. |
-| `scripts/install_skill.py` | Install the skill into a named project without replacing anything, or compare an installed copy. |
+| `scripts/install_skill.py` | Install the skill into a named project for a chosen host without replacing anything, or compare an installed copy. |
+| `scripts/sync_skill.py` | Refresh the copies inside the skill folder and the plan board after a source change. |
 
 Every tool accepts `--version` and prints `agent-team X.Y.Z`. All checks and
 inspections are read-only. Authoring, report exports, and packet receipts write

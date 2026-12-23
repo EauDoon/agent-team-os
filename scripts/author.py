@@ -24,11 +24,11 @@ def conformance_error(reason: str, kind: str, document: object) -> RecordError:
     return RecordError(reason, shape_failures(kind, document))
 
 
-def write_new_text(path: Path, text: str) -> None:
+def write_new_text(path: Path, text: str, limit: int = MAX_BYTES) -> None:
     """Publish complete UTF-8 bytes exclusively, using a same-directory hard link."""
     raw = text.encode('utf-8')
-    if len(raw) > MAX_BYTES:
-        raise RecordError('authored record exceeds 1 MiB')
+    if len(raw) > limit:
+        raise RecordError(f'authored record exceeds {limit // (1024 * 1024)} MiB')
     staged = None
     try:
         with NamedTemporaryFile(dir=path.parent, prefix='.agent-team-', delete=False) as handle:
