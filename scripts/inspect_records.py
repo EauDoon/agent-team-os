@@ -315,6 +315,7 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
         if horizon < 0:
             raise RecordError('handoff cannot precede inspection')
     forecast = []
+    overdue = []
     freshness = None
     review_sources = set(changed_sources)
     if as_of is not None or max_age_days is not None:
@@ -332,6 +333,8 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
                 continue
             if age < 0 or age > max_age_days:
                 freshness['future_sources' if age < 0 else 'stale_sources'].append(key)
+                if age > max_age_days:
+                    overdue.append((max_age_days + 1 - age, key))
                 review_sources.add(key)
             elif expiring_within is not None or horizon is not None:
                 # A source is still current at the age limit.
@@ -380,7 +383,7 @@ def inspect_evidence(ledger: object, changed_sources: list[str] | None = None, *
         handoff['require_through'] = require_through
         handoff['refresh_plan'] = [
             {'id': source, 'days_until_stale': days, 'claim_ids': sorted(required.intersection(references[source]))}
-            for days, source in sorted(forecast)
+            for days, source in sorted(overdue + forecast)
             if days <= horizon and not required.isdisjoint(references[source])]
     return {**handoff, **({'required_claims': decisions} if decisions else {}),
             'source_claims': dict(sorted(references.items())), 'affected_claims': affected,
@@ -495,7 +498,7 @@ def inspect_audit(report: object, target_revision: str | None = None, *, owner: 
 
 
 def compare_audits(before: object, after: object, *, require_tracked: bool = False,
-                   fail_on_reopen: bool = False) -> dict:
+                   fail_on_reopen: bool = False, fail_on_escalation: bool = False) -> dict:
     """Match findings by stable ID and surface the evidence that needs review."""
     # A structurally valid revise/blocked report can be compared. Duplicate
     # finding IDs make correspondence ambiguous even when each row has the right shape.
@@ -522,6 +525,12 @@ def compare_audits(before: object, after: object, *, require_tracked: bool = Fal
                     if key in earlier and task(earlier[key]) != task(row)],
     }
     tracking = {}
+    if fail_on_escalation:
+        ranks = {'minor': 1, 'material': 2, 'blocking': 3}
+        tracking['escalated_findings'] = [
+            change for change in queue_changes['updated']
+            if ranks[change['after']['severity']] > ranks[change['before']['severity']]
+        ]
     if fail_on_reopen:
         # Only a previously current resolution can reopen. New findings,
         # accepted risks and work already on the queue are separate decisions.
@@ -792,6 +801,8 @@ def main() -> int:
     audit_comparison.add_argument('after', type=Path)
     audit_comparison.add_argument('--require-tracked', action='store_true',
                                   help='exit 1 if an earlier remediation item disappeared without a disposition')
+    audit_comparison.add_argument('--fail-on-escalation', action='store_true',
+                                  help='exit 1 when a continuing remediation item rises in severity')
     audit_comparison.add_argument('--fail-on-reopen', action='store_true',
                                   help='exit 1 when a resolved finding returns to the remediation queue')
     handoff = commands.add_parser('handoff')
@@ -882,7 +893,8 @@ def main() -> int:
                                       expiring_within=args.expiring_within, require_through=args.require_through)
         elif args.command == 'compare-audits':
             result = compare_audits(load_json(args.before), load_json(args.after),
-                                    require_tracked=args.require_tracked, fail_on_reopen=args.fail_on_reopen)
+                                    require_tracked=args.require_tracked, fail_on_reopen=args.fail_on_reopen,
+                                    fail_on_escalation=args.fail_on_escalation)
         elif args.command == 'audit':
             if args.require_clear and args.owner is None:
                 raise RecordError('checking personal remediation requires an owner')
@@ -902,7 +914,7 @@ def main() -> int:
             result = inspect_plan(load_json(args.file), args.accepted, blocked=args.blocked, invalidate=args.invalidate)
         ok = result.get('contract_valid', True) and not result.get('untracked_findings')
         if args.command == 'compare-audits':
-            ok = ok and not result.get('reopened_findings')
+            ok = ok and not result.get('reopened_findings') and not result.get('escalated_findings')
         if args.command == 'compare-plans':
             ok = ok and not result.get('task_delays')
         if args.command == 'dispatch':
