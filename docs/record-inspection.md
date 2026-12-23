@@ -315,8 +315,9 @@ For a handoff, run `evidence ledger.json --as-of 11-09-2026 --max-age-days 2
 inspected on 9 September still passes on the 11th and needs refreshing
 on the 12th. The command exits 1 if any selected claim fails today or
 a cited source expires by the handoff. Today's readiness stays visible.
-`refresh_plan` lists each upcoming refresh once, in deadline order, with
-only the selected claim IDs. Earlier handoffs are invalid. A separate
+`refresh_plan` includes overdue sources and upcoming refreshes in deadline order,
+with only the selected claim IDs. Zero means the source first became stale today.
+A negative value counts days past that point. Earlier handoffs are invalid. A separate
 `--expiring-within` forecast still covers the whole ledger.
 
 For claims that need several source locations, add `--min-locators 2`
@@ -422,6 +423,12 @@ The command exits 1 and lists each such ID, current owner, severity and
 next action in `reopened_findings`. A new ID, an earlier accepted risk or
 an item already awaiting work does not trigger this check. Combine it with
 `--require-tracked` to check for missing work in the same comparison.
+
+Use `compare-audits previous.json current.json --fail-on-escalation` to check
+work pending in both reports. A rise from minor to material or blocking, or from
+material to blocking, exits 1. The `escalated_findings` list pairs the earlier
+and current owner, severity and action. A new item or a reassignment alone
+does not count as a severity increase.
 
 ## Replan after a correction
 
