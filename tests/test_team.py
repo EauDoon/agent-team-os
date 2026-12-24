@@ -215,6 +215,42 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(data['ok'])
         self.assertEqual(data['notes'], [])
 
+    def test_progress_round_trip_and_advancing_the_plan(self):
+        plan = ROOT / 'templates/plans/internal-tool.json'
+        progress = self.folder / 'progress.json'
+        flags = ['--accepted', 'checks', '--input', 'checks=notes.md', '--sent', 'build']
+        save = cli('status', plan, *flags, '--save-progress', progress)
+        self.assertEqual(save.returncode, 0, save.stderr)
+        before = progress.read_bytes()
+        self.assertEqual(cli('briefs', plan, '--resume', progress).stdout, cli('briefs', plan, *flags).stdout)
+        self.assertIn('notes.md', cli('briefs', plan, '--resume', progress).stdout)
+        after = cli('status', plan, '--resume', progress, '--accepted', 'build', '--json')
+        self.assertEqual(json.loads(after.stdout)['sent'], [])
+        self.assertNotEqual(cli('status', plan, '--save-progress', progress).returncode, 0)
+        self.assertEqual(progress.read_bytes(), before)
+        self.plan.write_bytes(plan.read_bytes() + b' ')
+        target = self.folder / 'board.html'
+        self.assertNotEqual(cli('board', self.plan, '--resume', progress, '--output', target).returncode, 0)
+        self.assertFalse(target.exists())
+        bad = json.loads(before)
+        for sent in [['build', 'build'], ['checks'], [None], ['review']]:
+            bad['sent'] = sent
+            progress.write_text(json.dumps(bad), encoding='utf-8')
+            self.assertNotEqual(cli('briefs', plan, '--resume', progress).returncode, 0)
+
+    def test_explain_only_counts_remaining_dependencies(self):
+        plan = ROOT / 'templates/plans/internal-tool.json'
+        def detail(*args):
+            result = cli('status', plan, '--explain', 'review', '--json', *args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)['explanation']
+        self.assertEqual(detail()['start_now'], ['checks'])
+        point = detail('--accepted', 'checks', '--sent', 'build')
+        self.assertEqual(point['missing'], ['build', 'usage'])
+        self.assertEqual(point['in_flight'], ['build'])
+        self.assertEqual(point['start_now'], ['usage'])
+        self.assertNotEqual(cli('status', plan, '--explain', 'absent').returncode, 0)
+
     def test_strict_status_fails_on_a_note(self):
         self.document['assignments'][0]['brief']['stop_condition'] = 'Stop when done.'
         self.plan.write_text(json.dumps(self.document), encoding='utf-8')

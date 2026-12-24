@@ -16,13 +16,13 @@ from pathlib import Path
 
 try:
     from .author import write_new_text
-    from .check import MAX_BYTES, ROOT, check_document, load_json
+    from .check import MAX_BYTES, ROOT, check_document, load_json, load_json_snapshot
     from .inspect_records import inspect_plan
     from .version import add_version_flag
     from .workflows import RecordError
 except ImportError:
     from author import write_new_text
-    from check import MAX_BYTES, ROOT, check_document, load_json
+    from check import MAX_BYTES, ROOT, check_document, load_json, load_json_snapshot
     from inspect_records import inspect_plan
     from version import add_version_flag
     from workflows import RecordError
@@ -285,23 +285,83 @@ def select_briefs(plan: dict, status: dict, wanted: list[str], everything: bool)
     return list(status['send_next'])
 
 
+def resume_progress(path: Path, plan: dict, digest: str) -> tuple[list[str], list[str], dict[str, str]]:
+    """Validate the saved state before applying new acceptances or dispatches."""
+    try:
+        record = load_json(path)
+    except (OSError, ValueError, RecursionError):
+        raise RecordError('could not read the progress file') from None
+    if (not isinstance(record, dict) or set(record) != {'version', 'plan_sha256', 'accepted', 'sent', 'inputs'}
+            or record['version'] != 'team-progress/v1'):
+        raise RecordError('expected a saved team progress file')
+    if record['plan_sha256'] != digest:
+        raise RecordError('this progress belongs to different plan contents')
+    accepted, sent, inputs = record['accepted'], record['sent'], record['inputs']
+    if (any(not isinstance(ids, list) or any(not isinstance(key, str) for key in ids)
+            or len(ids) != len(set(ids)) for ids in (accepted, sent))
+            or set(accepted) & set(sent) or not isinstance(inputs, dict)
+            or any(key not in accepted or not isinstance(value, str) or not value.strip()
+                   for key, value in inputs.items())):
+        raise RecordError('invalid assignment or input in saved progress')
+    plan_status(plan, accepted, sent)
+    return accepted, sent, inputs
+
+
+def explain_assignment(status: dict, key: str) -> dict:
+    """Describe the remaining work for one assignment, in dependency order."""
+    rows = {row['id']: row for wave in status['waves'] for row in wave}
+    if key not in rows:
+        raise RecordError('unknown assignment to explain')
+    pending = {key}
+    for name, row in reversed(list(rows.items())):
+        if name in pending:
+            pending.update(row['depends_on'])
+    missing = [name for name in rows if name != key and name in pending and name not in status['accepted']]
+    state = rows[key]['state']
+    if key in status['ready_later']:
+        state = 'over capacity'
+    return {'id': key, 'state': state, 'missing': missing,
+            'in_flight': [name for name in missing if name in status['sent']],
+            'start_now': [name for name in missing if name in status['send_next']]}
+
+
+def render_explanation(detail: dict) -> str:
+    lines = [shown(detail['id']) + ' is ' + detail['state'] + '.']
+    for field, label in [('missing', 'Outstanding prerequisites'), ('in_flight', 'Already sent'),
+                         ('start_now', 'Send next')]:
+        if detail[field]:
+            lines.append(label + ': ' + ', '.join(shown(key) for key in detail[field]))
+    return '\n'.join(lines) + '\n'
+
+
 def run(args: argparse.Namespace) -> int:
     try:
-        plan = load_json(args.plan)
+        plan, digest = load_json_snapshot(args.plan)
     except (OSError, ValueError, RecursionError):
         raise RecordError(UNREADABLE) from None
     failures = check_document('plan', plan)
     if failures:
         raise RecordError('the plan does not conform; fix these and run it again', failures)
-    status = plan_status(plan, args.accepted, args.sent)
+    prior, sent, inputs = resume_progress(args.resume, plan, digest) if args.resume else ([], [], {})
+    status = plan_status(plan, prior + args.accepted, sent + args.sent)
+    inputs.update(parse_inputs(args.input, plan, status['accepted']))
     if args.command == 'status':
         failed = args.strict and bool(status['notes'])
+        if args.explain is not None:
+            status['explanation'] = explain_assignment(status, args.explain)
+        if args.input and not args.save_progress:
+            raise RecordError('use --save-progress with status --input to keep the input locations')
+        if args.save_progress and not failed:
+            progress = {'version': 'team-progress/v1', 'plan_sha256': digest,
+                        'accepted': status['accepted'], 'sent': status['sent'], 'inputs': inputs}
+            publish(args.save_progress, json.dumps(progress, ensure_ascii=True, indent=2) + '\n')
         if args.as_json:
             print(json.dumps({'ok': not failed, **status}, indent=2))
+        elif 'explanation' in status:
+            sys.stdout.write(render_explanation(status['explanation']))
         else:
             sys.stdout.write(render_status(status))
         return 1 if failed else 0
-    inputs = parse_inputs(args.input, plan, status['accepted'])
     if args.command == 'board':
         page = (ROOT / BOARD_PAGE).read_text(encoding='utf-8')
         publish(args.output, render_board(plan, status['accepted'], page, status['sent'], inputs), MAX_BOARD_BYTES)
@@ -358,12 +418,16 @@ def main() -> int:
                         help='an assignment whose output you accepted; repeat for each one')
     shared.add_argument('--sent', action='append', default=[], metavar='ID',
                         help='an assignment whose brief is already with an agent; repeat for each one')
+    shared.add_argument('--resume', type=Path, help='restore progress saved for this exact plan')
     status = commands.add_parser('status', parents=[shared], help='show waves, ready work and notes on the plan')
+    status.add_argument('--save-progress', type=Path, help='save current progress to a new JSON file')
+    status.add_argument('--explain', metavar='ID', help='show outstanding prerequisites and next steps for one role')
     status.add_argument('--json', action='store_true', dest='as_json')
     status.add_argument('--strict', action='store_true', help='exit 1 when the plan has any note')
     places = argparse.ArgumentParser(add_help=False)
-    places.add_argument('--input', action='append', default=[], metavar='ID=PATH',
-                        help='where the output of an ID passed to --accepted is, for the roles that read it')
+    for parser_with_inputs in (status, places):
+        parser_with_inputs.add_argument('--input', action='append', default=[], metavar='ID=PATH',
+                                        help='location of an accepted output for the roles that read it')
     briefs = commands.add_parser('briefs', parents=[shared, places], help='render ready assignments as text to send')
     group = briefs.add_mutually_exclusive_group()
     group.add_argument('--assignment', action='append', default=[], metavar='ID', help='render this one; repeatable')
