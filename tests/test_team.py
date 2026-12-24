@@ -255,6 +255,56 @@ class CommandTests(unittest.TestCase):
         self.assertIn('ready.md', ok.stdout)
         self.assertNotIn('<add the path', ok.stdout)
 
+    def test_compare_progress_without_listing_input_locations(self):
+        plan = ROOT / 'templates/plans/internal-tool.json'
+        before, after = self.folder / 'before.json', self.folder / 'after.json'
+        self.assertEqual(cli('status', plan, '--accepted', 'checks', '--input', 'checks=original.md',
+                             '--sent', 'build', '--save-progress', before).returncode, 0)
+        change = cli('status', plan, '--resume', before, '--input', 'checks=updated.md',
+                     '--accepted', 'build', '--input', 'build=code', '--sent', 'usage',
+                     '--save-progress', after, '--compare-progress', before, '--json')
+        self.assertEqual(change.returncode, 0, change.stderr)
+        self.assertEqual(json.loads(change.stdout)['progress_changes'], {
+            'newly_accepted': ['build'], 'no_longer_accepted': [],
+            'newly_sent': ['usage'], 'no_longer_sent': ['build'],
+            'inputs_added': ['build'], 'inputs_removed': [], 'inputs_changed': ['checks']})
+        self.assertNotIn('.md', json.dumps(json.loads(change.stdout)['progress_changes']))
+        text = cli('status', plan, '--resume', before, '--compare-progress', after, '--explain', 'review')
+        self.assertEqual(text.returncode, 0, text.stderr)
+        self.assertIn('No longer accepted: build', text.stdout)
+        self.assertIn('Inputs removed: build', text.stdout)
+        self.assertNotIn('original.md', text.stdout)
+        self.assertIn('No progress changes.', cli('status', plan, '--resume', after,
+                                                  '--compare-progress', after).stdout)
+        target = self.folder / 'different.json'
+        self.assertNotEqual(cli('status', self.plan, '--compare-progress', before,
+                                '--save-progress', target).returncode, 0)
+        self.assertFalse(target.exists())
+
+    def test_reopen_saved_work_removes_dependent_dispatches_only(self):
+        plan = ROOT / 'templates/plans/internal-tool.json'
+        saved, next_file = self.folder / 'saved.json', self.folder / 'next.json'
+        self.assertEqual(cli('status', plan, '--accepted', 'checks', '--accepted', 'build',
+                             '--input', 'checks=rules', '--input', 'build=src', '--sent', 'usage',
+                             '--save-progress', saved).returncode, 0)
+        original = saved.read_bytes()
+        flags = ['status', plan, '--resume', saved, '--json']
+        one = json.loads(cli(*flags, '--invalidate', 'build').stdout)
+        self.assertEqual((one['accepted'], one['sent'], one['withdrawn']), (['checks'], ['usage'], []))
+        for extra in (['--invalidate', 'usage'], ['--invalidate', 'checks', '--invalidate', 'checks'],
+                      ['--invalidate', 'checks', '--accepted', 'build'], ['--invalidate', 'build', '--sent', 'build']):
+            self.assertNotEqual(cli(*flags, *extra, '--save-progress', next_file).returncode, 0)
+            self.assertFalse(next_file.exists())
+        result = cli(*flags, '--invalidate', 'checks', '--save-progress', next_file)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data['invalidated'], ['build', 'checks'])
+        self.assertEqual(data['withdrawn'], ['usage'])
+        self.assertEqual(json.loads(next_file.read_text())['inputs'], {})
+        self.assertEqual(json.loads(cli('status', plan, '--resume', next_file, '--json').stdout)['send_next'],
+                         ['checks'])
+        self.assertEqual(saved.read_bytes(), original)
+
     def test_progress_round_trip_and_advancing_the_plan(self):
         plan = ROOT / 'templates/plans/internal-tool.json'
         progress = self.folder / 'progress.json'
