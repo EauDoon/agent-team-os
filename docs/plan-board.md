@@ -66,6 +66,13 @@ python3 scripts/team.py briefs templates/plans/internal-tool.json --accepted che
 | `--assignment ID` | Renders one named role in any state. Repeat it for more. A brief names each output that is not accepted yet. |
 | `--all` | Renders every role in wave order. |
 | `--output-dir DIR` | Writes one Markdown file per brief. It never replaces a file. It also names each brief that it did not save and the outputs that brief waits for. |
+| `briefs --complete-dir` | With `--output-dir`, keeps matching files in the folder and writes only the missing briefs. |
+| `briefs --require-inputs` | Prints or saves nothing until each brief has its accepted inputs and their places. |
+| `status --save-progress FILE` | Saves accepted outputs, their places and sent briefs to a new file. |
+| `--resume FILE` | Restores that progress, on any command, for the same plan file. |
+| `status --compare-progress FILE` | Shows what changed since an earlier progress file. |
+| `status --invalidate ID` | With `--resume`, reopens an accepted output and the work that depends on it. |
+| `status --explain ID` | Shows what one role still waits for. |
 | `status --json` | Prints the waves, the ready list and the notes as JSON. |
 | `status --strict` | Exits 1 when the plan has a note. |
 
