@@ -215,6 +215,46 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(data['ok'])
         self.assertEqual(data['notes'], [])
 
+    def test_complete_partial_directory_and_refuse_changed_brief_before_writing(self):
+        plan = ROOT / 'templates/plans/internal-tool.json'
+        target = self.folder / 'partial'
+        args = ('briefs', plan, '--accepted', 'checks', '--output-dir', target)
+        self.assertEqual(cli(*args).returncode, 0)
+        first, second = sorted(target.iterdir())
+        before = first.read_bytes()
+        first.unlink()
+        self.assertNotEqual(cli(*args).returncode, 0)
+        self.assertFalse(first.exists())
+        restored = cli(*args, '--complete-dir')
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual(first.read_bytes(), before)
+        self.assertNotIn(second.name, restored.stdout)
+        self.assertEqual(cli(*args, '--complete-dir').stdout, '')
+        first.unlink()
+        second.write_text('edited', encoding='utf-8')
+        self.assertNotEqual(cli(*args, '--complete-dir').returncode, 0)
+        self.assertFalse(first.exists())
+        self.assertEqual(second.read_bytes(), b'edited')
+        self.assertNotEqual(cli('briefs', plan, '--complete-dir').returncode, 0)
+
+    def test_input_gate_checks_only_the_dependencies_of_chosen_roles(self):
+        plan = ROOT / 'templates/plans/internal-tool.json'
+        target = self.folder / 'ready'
+        flags = ('briefs', plan, '--require-inputs')
+        self.assertEqual(cli(*flags).returncode, 0)
+        result = cli(*flags, '--accepted', 'checks', '--output-dir', target)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('checks', result.stderr)
+        self.assertFalse(target.exists())
+        self.assertNotEqual(cli(*flags, '--assignment', 'review').returncode, 0)
+        saved = self.folder / 'progress.json'
+        self.assertEqual(cli('status', plan, '--accepted', 'checks', '--input', 'checks=ready.md',
+                             '--save-progress', saved).returncode, 0)
+        ok = cli(*flags, '--resume', saved)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn('ready.md', ok.stdout)
+        self.assertNotIn('<add the path', ok.stdout)
+
     def test_progress_round_trip_and_advancing_the_plan(self):
         plan = ROOT / 'templates/plans/internal-tool.json'
         progress = self.folder / 'progress.json'
