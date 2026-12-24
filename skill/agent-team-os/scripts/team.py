@@ -367,7 +367,15 @@ def run(args: argparse.Namespace) -> int:
         publish(args.output, render_board(plan, status['accepted'], page, status['sent'], inputs), MAX_BOARD_BYTES)
         print(f'Saved {args.output}. Open it in a browser; it works offline.')
         return 0
+    if args.complete_dir and args.output_dir is None:
+        raise RecordError('give --output-dir with --complete-dir')
     chosen = select_briefs(plan, status, args.assignment, args.everything)
+    if args.require_inputs:
+        missing = [shown(item['id']) + ' needs ' + shown(key)
+                   for item in plan['assignments'] if item['id'] in chosen
+                   for key in item['depends_on'] if key not in inputs]
+        if missing:
+            raise RecordError('accept and locate all required inputs before sending these briefs', missing)
     if not chosen:
         print('Every assignment is accepted. There is no brief to send.' if status['complete'] else
               'No new brief can start until you accept the output of: '
@@ -386,15 +394,30 @@ def run(args: argparse.Namespace) -> int:
             text.encode('utf-8')
     except UnicodeEncodeError:
         raise RecordError('a brief holds half of a surrogate pair, which cannot be written as UTF-8') from None
-    if any(path.exists() or path.is_symlink() for path, _ in targets):
-        raise RecordError('a brief file already exists there; choose an empty directory')
+    # Compare the whole selection before restoring a single missing brief.
+    pending = []
+    for path, text in targets:
+        if not path.exists() and not path.is_symlink():
+            pending.append((path, text))
+            continue
+        if not args.complete_dir:
+            raise RecordError('a brief file already exists there; choose an empty directory')
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
+                raise RecordError('cannot reuse this brief file', [path.name])
+            if path.read_bytes() != text.encode('utf-8'):
+                raise RecordError('an existing brief differs from this plan or its inputs', [path.name])
+        except OSError:
+            raise RecordError('cannot compare the existing brief', [path.name]) from None
     try:
         args.output_dir.mkdir(exist_ok=True)
     except OSError:
         raise RecordError(UNWRITABLE) from None
-    for path, text in targets:
+    for path, text in pending:
         publish(path, text)
         print(path)
+    if args.complete_dir:
+        print(f'Kept {len(targets) - len(pending)} matching briefs. Wrote {len(pending)}.', file=sys.stderr)
     if not args.everything and not args.assignment:
         for line in still_waiting(status):
             print(line, file=sys.stderr)
@@ -433,6 +456,10 @@ def main() -> int:
     group.add_argument('--assignment', action='append', default=[], metavar='ID', help='render this one; repeatable')
     group.add_argument('--all', action='store_true', dest='everything', help='render every assignment in wave order')
     briefs.add_argument('--output-dir', type=Path, help='write one new Markdown file per brief')
+    briefs.add_argument('--complete-dir', action='store_true',
+                        help='keep matching files in the output directory and write only missing briefs')
+    briefs.add_argument('--require-inputs', action='store_true',
+                        help='refuse briefs until every dependency is accepted and its location supplied')
     board = commands.add_parser('board', parents=[shared, places], help='save the plan as one offline HTML page')
     board.add_argument('--output', type=Path, required=True, help='a new .html file')
     args = parser.parse_args()

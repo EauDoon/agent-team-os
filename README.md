@@ -61,6 +61,14 @@ python3 scripts/team.py briefs templates/plans/internal-tool.json --resume progr
 
 Use `--resume` with status, briefs or board. Progress keeps IDs and input locations, so keep it local. It applies only to the exact plan bytes. Save updates to a new filename. The original plan and progress stay unchanged.
 
+For a dispatch that needs complete input locations, use `briefs --require-inputs`. It lists the missing dependencies before printing or saving any brief. Locations are labels for the recipient. The command does not open them.
+
+```sh
+python3 scripts/team.py briefs templates/plans/internal-tool.json --accepted checks --input checks=checks.md --require-inputs --output-dir briefs
+```
+
+If an export stops halfway, repeat the command with `--complete-dir`. It checks every selected file before writing, keeps identical briefs and prints only the paths it creates. A changed brief stops the export. Unrelated files stay in place.
+
 Copy one of the three [starter plans](templates/plans) to begin your own.
 
 ## What the checks catch
