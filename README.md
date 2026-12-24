@@ -61,6 +61,15 @@ python3 scripts/team.py briefs templates/plans/internal-tool.json --resume progr
 
 Use `--resume` with status, briefs or board. Progress keeps IDs and input locations, so keep it local. It applies only to the exact plan bytes. Save updates to a new filename. The original plan and progress stay unchanged.
 
+To review a handoff, compare the current status with an earlier snapshot. To correct an accepted output, reopen it and save the revised state separately.
+
+```sh
+python3 scripts/team.py status templates/plans/internal-tool.json --resume later.json --compare-progress progress.json
+python3 scripts/team.py status templates/plans/internal-tool.json --resume later.json --invalidate checks --save-progress revised.json
+```
+
+The comparison names assignments that gained or lost acceptance, dispatch or input locations. It flags changed locations without printing their values. Both files must match the same plan. Repeat `--invalidate ID` for accepted outputs that need rework. This clears those acceptances, dependent acceptances and their input locations. It also removes dependent briefs from the sent list. Other work stays in place. This updates local tracking only. Tell anyone working on a withdrawn brief to pause.
+
 For a dispatch that needs complete input locations, use `briefs --require-inputs`. It lists the missing dependencies before printing or saving any brief. Locations are labels for the recipient. The command does not open them.
 
 ```sh

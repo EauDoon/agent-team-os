@@ -307,6 +307,37 @@ def resume_progress(path: Path, plan: dict, digest: str) -> tuple[list[str], lis
     return accepted, sent, inputs
 
 
+def progress_changes(previous: tuple[list[str], list[str], dict[str, str]],
+                     status: dict, inputs: dict[str, str]) -> dict:
+    """Describe changes by assignment ID, without disclosing input locations."""
+    accepted, sent, old_inputs = previous
+    return {
+        'newly_accepted': sorted(set(status['accepted']) - set(accepted)),
+        'no_longer_accepted': sorted(set(accepted) - set(status['accepted'])),
+        'newly_sent': sorted(set(status['sent']) - set(sent)),
+        'no_longer_sent': sorted(set(sent) - set(status['sent'])),
+        'inputs_added': sorted(inputs.keys() - old_inputs.keys()),
+        'inputs_removed': sorted(old_inputs.keys() - inputs.keys()),
+        'inputs_changed': sorted(key for key in old_inputs.keys() & inputs.keys()
+                                 if old_inputs[key] != inputs[key]),
+    }
+
+
+def render_progress_updates(status: dict) -> str:
+    lines = []
+    if 'invalidated' in status:
+        lines.append('Reopened: ' + ', '.join(map(shown, status['invalidated'])))
+        if status['withdrawn']:
+            lines.append('Removed from sent: ' + ', '.join(map(shown, status['withdrawn'])))
+    if 'progress_changes' in status:
+        changes = status['progress_changes']
+        lines.append('Progress changes' if any(changes.values()) else 'No progress changes.')
+        for field, ids in changes.items():
+            if ids:
+                lines.append('  ' + field.replace('_', ' ').capitalize() + ': ' + ', '.join(map(shown, ids)))
+    return ''.join(line + '\n' for line in lines)
+
+
 def explain_assignment(status: dict, key: str) -> dict:
     """Describe the remaining work for one assignment, in dependency order."""
     rows = {row['id']: row for wave in status['waves'] for row in wave}
@@ -343,9 +374,27 @@ def run(args: argparse.Namespace) -> int:
     if failures:
         raise RecordError('the plan does not conform; fix these and run it again', failures)
     prior, sent, inputs = resume_progress(args.resume, plan, digest) if args.resume else ([], [], {})
+    corrections = {}
+    if args.command == 'status' and args.invalidate:
+        if not args.resume:
+            raise RecordError('use --invalidate with --resume to reopen previously accepted assignments')
+        revised = inspect_plan(plan, prior, invalidate=args.invalidate)
+        if set(revised['invalidated']) & set(args.accepted + args.sent):
+            raise RecordError('cannot accept or send a reopened assignment in the same update')
+        # A saved dispatch was ready before these outputs were reopened.
+        corrections['invalidated'] = revised['invalidated']
+        corrections['withdrawn'] = sorted(set(sent) - set(revised['ready']))
+        prior = revised['accepted']
+        sent = sorted(set(sent) & set(revised['ready']))
+        for key in revised['invalidated']:
+            inputs.pop(key, None)
     status = plan_status(plan, prior + args.accepted, sent + args.sent)
     inputs.update(parse_inputs(args.input, plan, status['accepted']))
     if args.command == 'status':
+        status.update(corrections)
+        if args.compare_progress:
+            previous = resume_progress(args.compare_progress, plan, digest)
+            status['progress_changes'] = progress_changes(previous, status, inputs)
         failed = args.strict and bool(status['notes'])
         if args.explain is not None:
             status['explanation'] = explain_assignment(status, args.explain)
@@ -357,10 +406,12 @@ def run(args: argparse.Namespace) -> int:
             publish(args.save_progress, json.dumps(progress, ensure_ascii=True, indent=2) + '\n')
         if args.as_json:
             print(json.dumps({'ok': not failed, **status}, indent=2))
-        elif 'explanation' in status:
-            sys.stdout.write(render_explanation(status['explanation']))
         else:
-            sys.stdout.write(render_status(status))
+            if 'explanation' in status:
+                sys.stdout.write(render_explanation(status['explanation']))
+            else:
+                sys.stdout.write(render_status(status))
+            sys.stdout.write(render_progress_updates(status))
         return 1 if failed else 0
     if args.command == 'board':
         page = (ROOT / BOARD_PAGE).read_text(encoding='utf-8')
@@ -444,6 +495,10 @@ def main() -> int:
     shared.add_argument('--resume', type=Path, help='restore progress saved for this exact plan')
     status = commands.add_parser('status', parents=[shared], help='show waves, ready work and notes on the plan')
     status.add_argument('--save-progress', type=Path, help='save current progress to a new JSON file')
+    status.add_argument('--compare-progress', type=Path, metavar='FILE',
+                        help='show assignment and input changes since this saved progress')
+    status.add_argument('--invalidate', action='append', default=[], metavar='ID',
+                        help='reopen an accepted output and its dependents from --resume, repeatable')
     status.add_argument('--explain', metavar='ID', help='show outstanding prerequisites and next steps for one role')
     status.add_argument('--json', action='store_true', dest='as_json')
     status.add_argument('--strict', action='store_true', help='exit 1 when the plan has any note')
