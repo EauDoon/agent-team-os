@@ -237,6 +237,23 @@ class CommandTests(unittest.TestCase):
         self.assertIn('already exists', again.stderr)
         self.assertEqual(written[0].read_text(encoding='utf-8'), 'edited')
 
+    def test_saving_the_ready_briefs_says_what_the_others_wait_for(self):
+        rows = [row for wave in plan_status(self.document)['waves'] for row in wave]
+        root = rows[0]['id']
+        for accepted in ([], [root]):
+            with self.subTest(accepted=accepted):
+                flags = [flag for key in accepted for flag in ('--accepted', key)]
+                result = cli('briefs', self.plan, '--output-dir', self.folder / f'briefs-{len(accepted)}', *flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                waiting = [(row['id'], [key for key in row['depends_on'] if key not in accepted]) for row in rows
+                           if set(row['depends_on']) - set(accepted)]
+                self.assertTrue(waiting)
+                self.assertEqual(result.stderr.splitlines(),
+                                 [f"Not saved: {key} waits until you accept {', '.join(needs)}"
+                                  for key, needs in waiting])
+        named = cli('briefs', self.plan, '--assignment', root, '--output-dir', self.folder / 'one')
+        self.assertEqual((named.returncode, named.stderr), (0, ''))
+
     def test_failures_exit_1_with_a_reason_and_no_traceback(self):
         broken = copy.deepcopy(self.document)
         broken['assignments'][0]['depends_on'] = [broken['assignments'][0]['id']]

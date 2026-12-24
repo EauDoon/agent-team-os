@@ -11,6 +11,18 @@ identifies the package built from that revision.
 
 ## [Unreleased]
 
+### Added
+
+- `team.py briefs --output-dir` names each brief that it did not save and the outputs that brief waits for, so that no agent is sent to a file that does not exist.
+
+### Changed
+
+- The skill runs a plan with less waiting and less repeated reading. The coordinator splits the work without reading every source, saves the briefs as files and sends their paths, starts each review beside the work that builds on the same output, and closes a review in one round of corrections. Agents that finished a different output can review, because they already know the shared sources. No agent reviews its own output.
+
+### Fixed
+
+- The commitment outcomes guide said that all work reported complete at the commitment revision is excluded. Work with a pending recheck stays in the cohort, and the guide now says so.
+
 ## [2.10.0] - 2026-12-23
 
 ### Added

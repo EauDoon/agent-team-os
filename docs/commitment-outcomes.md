@@ -62,7 +62,7 @@ workspaces.
 
 ## Assess the evidence
 
-- The cohort includes each outstanding dated assignment at the commitment revision. Work already accepted or reported complete there is excluded. Later-added deadlines stay outside the cohort. A changed date appears in `current_due`.
+- The cohort includes each outstanding dated assignment at the commitment revision. Work already accepted there, or reported complete there with no recheck pending, is excluded. A completion that a later change has flagged for a recheck stays in the cohort. Later-added deadlines stay outside the cohort. A changed date appears in `current_due`.
 - An exact completion establishes one finish wave. A bounded completion meets a deadline when its latest possible finish is on or before the due wave. It misses when its earliest possible finish is later. A straddling interval leaves the result indeterminate.
 - A task-specific report that work remained at the end of its due wave or later establishes a miss with an open upper delay bound. An earlier unfinished report, an acceptance decision alone, or advancement of the global calendar cannot establish completion by the due date. A missing bound is returned as JSON `null`.
 - A changed prerequisite or retracted output in the task's original dependency chain makes the original delivery ambiguous. An ordinary later report that reopens a completed output or adds effort after completion also breaks continuity. The result identifies the first effective break. A fresh report about replacement work cannot grade the original commitment. To inspect the evidence before rework, pin that earlier revision. An explicit amendment corrects the latest report at its original wave.

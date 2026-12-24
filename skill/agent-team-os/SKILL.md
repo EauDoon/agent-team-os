@@ -21,51 +21,93 @@ the project. No command replaces a file, so give each new file a new name.
 
 ## Take a plan from start to finish
 
-1. **Write the plan.** Copy the closest file in `templates/plans/` and replace
-   its content, or follow [the plan format](#write-the-plan). The files that the
-   examples name are fictional, so name the user's own. State the outcome and the
-   test that proves it is finished. If one agent can do the work well, skip the
-   plan and do the work.
-2. **Check it.** Fix every failure. Read the notes and decide on each one.
+1. **Split the work without doing it.** List the files and skim only what you
+   need to name each role's sources. The role that owns a source will read it,
+   so a full read by you is paid for twice. If one agent can do the work well,
+   skip the plan and do the work.
+2. **Write the plan** in [the format below](#write-the-plan). State the outcome
+   and the test that proves it is finished. Five choices decide what the plan
+   costs and how long it takes:
+   - Outputs that do not need each other get separate roles, so they run at the
+     same time. Each extra agent reads the shared sources again, so add one only
+     for a gain you can name.
+   - A role that builds on an output needs you to accept that output. It does not
+     need the review of it. Let both depend on the output alone, so that they run
+     at the same time.
+   - Each output gets its own review, so the reviews run at the same time too. If
+     your host can continue an agent, plan to send each review to an agent that
+     has finished a different output. It already knows the shared sources. If your
+     host cannot, plan one review of all the outputs by one new agent. No agent
+     reviews its own output.
+   - A reviewer tries to break the output. It does not do the job again. Name what
+     it must test in full, such as every change and every command, and let it
+     sample the rest. It reports every fault in one pass.
+   - Evidence points at the part that matters. For a large file, name the
+     function, the heading or a search term, and tell the role to search the file
+     and not to read it whole.
+
+   When briefs differ only in their source, write the plan with a short script
+   that fills in the source. `templates/plans/` holds three complete examples
+   with fictional files, if you need one.
+3. **Check it and save the ready briefs.** Fix every failure. Read the notes and
+   decide on each one before you send.
 
    ```sh
-   python3 SKILL_FOLDER/scripts/team.py status plan.json
+   python3 SKILL_FOLDER/scripts/team.py status plan.json &&
+   python3 SKILL_FOLDER/scripts/team.py briefs plan.json --output-dir briefs
    ```
 
-3. **Send the ready briefs.** The receiving agent sees only its brief, so name
-   each source by a path it can open, or put the text in the brief. Send each
-   block word for word to one agent. Briefs printed together can run at the same
-   time. Keep a list of the IDs you sent.
+4. **Send each brief by its path.** Do not print or retype it. Start one agent
+   for each file, all in the same turn, with this message:
 
-   ```sh
-   python3 SKILL_FOLDER/scripts/team.py briefs plan.json
+   ```text
+   Your assignment is in /full/path/briefs/01-build.md. Read that file and do exactly what it says.
+   Work in few steps: group reads and commands, and print only the lines you need.
+   In your reply, do not repeat what is in your output file.
    ```
 
-4. **Inspect, then accept.** Open the output itself and compare it with the
-   output contract. An agent that says `done` has only stopped working. When the
-   output holds, record it and print the next briefs. Name every brief you sent
-   and every output you accepted so far, so that nothing is sent twice. `ID` is
-   the assignment's `id`, and `PATH` is where its output is. If the output came
+   Each step reads the whole conversation again, so few steps cost less. Group
+   your own reads and commands too. The agent sees only its brief, so name each
+   source by a path it can open, or put the text in the brief. If an agent
+   cannot open your files, send it the text word for word. Keep a list of the
+   IDs you sent and of the agent that has each one.
+5. **Inspect, then accept.** An agent that says `done` has only stopped working.
+   Open the output itself, compare it with each item of the output contract and
+   test one claim yourself. If a later role reviews this output, stop there and
+   leave the full check to that role. If none does, check until you would sign it.
+
+   When the output holds, record it and save the next briefs. Name every brief you
+   sent and every output you accepted so far, so that nothing is sent twice. `ID`
+   is the assignment's `id`, and `PATH` is where its output is. If the output came
    back in a reply, save it to a new file first.
 
    ```sh
-   python3 SKILL_FOLDER/scripts/team.py briefs plan.json --sent ID --accepted ID --input ID=PATH
+   python3 SKILL_FOLDER/scripts/team.py briefs plan.json --output-dir briefs --sent ID --accepted ID --input ID=PATH
    ```
 
-5. **Handle a shortfall.** Return the output to the same owner and name the
-   exact criterion that failed. For a `gap` or `blocked` state, get the decision
-   it names before you go on. Before you change the plan, keep a copy of it.
-   Then compare the two:
+6. **Handle a shortfall in one round.** Start each review as soon as you accept
+   the output. Then send each owner one message with all the findings on its
+   output, the exact criterion that failed and every change in what it builds on.
+   You did not make the output, so check the correction yourself: read what
+   changed and rerun the case that failed. Go back to the reviewer only when the
+   correction replaced most of the output. Go back to the owner only when a
+   criterion still fails.
+
+   For a `gap` or `blocked` state, get the decision it names before you go on.
+   Before you change the plan, keep a copy of it. Then compare the two, and save
+   the new briefs in a new folder:
 
    ```sh
    python3 SKILL_FOLDER/scripts/inspect_records.py compare-plans old.json new.json
    ```
 
    Leave every ID under `recheck_assignments` and `assignments_removed` out of
-   `--sent`, `--accepted` and `--input`. Each new brief prints once everything it
+   `--sent`, `--accepted` and `--input`. Each new brief is saved once everything it
    depends on is accepted again.
-6. **Close against the original request.** Compare the result with the
-   completion test. Report what was accepted, what stays unverified and which
+7. **Close against the original request.** Compare the result with the
+   completion test. Measure every limit the user set, such as one page or a
+   date. Use the reviewers' evidence for the revision they checked and do not
+   run it again. Report what was accepted, what stays unverified and which
    decisions are open.
 
 If the host cannot start other agents, work through the briefs yourself, one at
