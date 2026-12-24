@@ -51,6 +51,16 @@ python3 scripts/team.py briefs templates/plans/internal-tool.json --accepted che
 python3 scripts/team.py board templates/plans/internal-tool.json --accepted checks --input checks=checks.md --output board.html
 ```
 
+Save progress for a later session, then check what still blocks a specific role. With the example below, only the usage notes remain to be accepted before review.
+
+```sh
+python3 scripts/team.py status templates/plans/internal-tool.json --accepted checks --accepted build --sent usage --input checks=checks.md --save-progress progress.json
+python3 scripts/team.py status templates/plans/internal-tool.json --resume progress.json --explain review
+python3 scripts/team.py briefs templates/plans/internal-tool.json --resume progress.json --accepted usage
+```
+
+Use `--resume` with status, briefs or board. Progress keeps IDs and input locations, so keep it local. It applies only to the exact plan bytes. Save updates to a new filename. The original plan and progress stay unchanged.
+
 Copy one of the three [starter plans](templates/plans) to begin your own.
 
 ## What the checks catch

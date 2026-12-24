@@ -13,6 +13,7 @@ identifies the package built from that revision.
 
 ### Added
 
+- Resume accepted outputs, input locations and sent briefs across commands. Use `status --explain ID` to see which outstanding prerequisites can start now.
 - `team.py briefs --output-dir` names each brief that it did not save and the outputs that brief waits for, so that no agent is sent to a file that does not exist.
 
 ### Changed
