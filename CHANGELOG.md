@@ -25,6 +25,9 @@ identifies the package built from that revision.
 
 ### Fixed
 
+- `team.py --resume` takes an `--accepted` ID that the progress file already holds. It stopped with `accepted assignment IDs must be unique strings`.
+- `team.py status --strict` says when it did not save progress, and shows the notes that failed it when `--explain` is used too.
+- The README creates the later progress file that its comparison example reads.
 - The commitment outcomes guide said that all work reported complete at the commitment revision is excluded. Work with a pending recheck stays in the cohort, and the guide now says so.
 
 ## [2.10.0] - 2026-12-23

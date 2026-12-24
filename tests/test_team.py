@@ -328,6 +328,45 @@ class CommandTests(unittest.TestCase):
             progress.write_text(json.dumps(bad), encoding='utf-8')
             self.assertNotEqual(cli('briefs', plan, '--resume', progress).returncode, 0)
 
+    def test_resume_takes_an_acceptance_that_was_already_saved(self):
+        plan = ROOT / 'templates/plans/internal-tool.json'
+        saved = self.folder / 'saved.json'
+        self.assertEqual(cli('status', plan, '--accepted', 'checks', '--input', 'checks=a.md',
+                             '--save-progress', saved).returncode, 0)
+        again = cli('briefs', plan, '--resume', saved, '--accepted', 'checks', '--accepted', 'build')
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(again.stdout, cli('briefs', plan, '--resume', saved, '--accepted', 'build').stdout)
+        self.assertNotEqual(cli('status', plan, '--resume', saved, '--accepted', 'build',
+                                '--accepted', 'build').returncode, 0)
+        self.assertNotEqual(cli('status', plan, '--resume', saved, '--invalidate', 'checks',
+                                '--accepted', 'checks').returncode, 0)
+
+    def test_strict_failure_says_that_progress_was_not_saved_and_why(self):
+        self.document['assignments'][0]['brief']['stop_condition'] = 'Stop when done.'
+        self.plan.write_text(json.dumps(self.document), encoding='utf-8')
+        key, target = self.document['assignments'][0]['id'], self.folder / 'saved.json'
+        result = cli('status', self.plan, '--strict', '--explain', key, '--save-progress', target)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(target.exists())
+        self.assertIn('Progress was not saved', result.stderr)
+        self.assertIn('stop_condition covers completion only', result.stdout)
+
+    def test_readme_progress_commands_run_in_order(self):
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        names = {'progress.json', 'later.json', 'revised.json'}
+        ran = 0
+        for line in readme.splitlines():
+            words = line.split()
+            if words[:2] != ['python3', 'scripts/team.py'] or not names & set(words):
+                continue
+            args = [self.folder / word if word in names else ROOT / word if word.startswith('templates/') else word
+                    for word in words[2:]]
+            result = cli(*args)
+            self.assertEqual(result.returncode, 0, line + result.stderr)
+            ran += 1
+        self.assertEqual(ran, 6)
+        self.assertEqual(json.loads((self.folder / 'revised.json').read_text(encoding='utf-8'))['accepted'], [])
+
     def test_explain_only_counts_remaining_dependencies(self):
         plan = ROOT / 'templates/plans/internal-tool.json'
         def detail(*args):

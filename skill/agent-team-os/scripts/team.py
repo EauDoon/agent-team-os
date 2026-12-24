@@ -199,6 +199,12 @@ def plural(count: int, noun: str) -> str:
     return f'{count} {noun}' + ('' if count == 1 else 's')
 
 
+def render_notes(notes: list[dict]) -> str:
+    lines = ['', 'Worth a look before you send']
+    lines += [f"  {shown(item['assignment'] or 'plan')}: {shown(item['note'])}" for item in notes]
+    return '\n'.join(lines) + '\n'
+
+
 def render_status(status: dict) -> str:
     rows = [row for wave in status['waves'] for row in wave]
     lines = [shown(status['objective']),
@@ -227,8 +233,7 @@ def render_status(status: dict) -> str:
             lines.append(f"Also ready, over the limit of {status['max_parallel']} at once: "
                          + ', '.join(shown(key) for key in status['ready_later']))
     if status['notes']:
-        lines += ['', 'Worth a look before you send']
-        lines += [f"  {shown(item['assignment'] or 'plan')}: {shown(item['note'])}" for item in status['notes']]
+        lines.append(render_notes(status['notes']).rstrip('\n'))
     return '\n'.join(lines) + '\n'
 
 
@@ -388,7 +393,9 @@ def run(args: argparse.Namespace) -> int:
         sent = sorted(set(sent) & set(revised['ready']))
         for key in revised['invalidated']:
             inputs.pop(key, None)
-    status = plan_status(plan, prior + args.accepted, sent + args.sent)
+    # Naming a saved acceptance again changes nothing, as with --sent.
+    fresh = [key for key in args.accepted if key not in prior]
+    status = plan_status(plan, prior + fresh, sent + args.sent)
     inputs.update(parse_inputs(args.input, plan, status['accepted']))
     if args.command == 'status':
         status.update(corrections)
@@ -409,9 +416,13 @@ def run(args: argparse.Namespace) -> int:
         else:
             if 'explanation' in status:
                 sys.stdout.write(render_explanation(status['explanation']))
+                if failed:
+                    sys.stdout.write(render_notes(status['notes']))
             else:
                 sys.stdout.write(render_status(status))
             sys.stdout.write(render_progress_updates(status))
+        if args.save_progress and failed:
+            print('Progress was not saved, because --strict found a note.', file=sys.stderr)
         return 1 if failed else 0
     if args.command == 'board':
         page = (ROOT / BOARD_PAGE).read_text(encoding='utf-8')

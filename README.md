@@ -64,6 +64,7 @@ Use `--resume` with status, briefs or board. Progress keeps IDs and input locati
 To review a handoff, compare the current status with an earlier snapshot. To correct an accepted output, reopen it and save the revised state separately.
 
 ```sh
+python3 scripts/team.py status templates/plans/internal-tool.json --resume progress.json --accepted usage --input usage=docs/usage.md --save-progress later.json
 python3 scripts/team.py status templates/plans/internal-tool.json --resume later.json --compare-progress progress.json
 python3 scripts/team.py status templates/plans/internal-tool.json --resume later.json --invalidate checks --save-progress revised.json
 ```
