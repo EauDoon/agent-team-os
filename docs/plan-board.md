@@ -65,7 +65,7 @@ python3 scripts/team.py briefs templates/plans/internal-tool.json --accepted che
 | `--input ID=PATH` | Writes the place of an accepted output into the briefs that need it. `ID` is the assignment's `id`. |
 | `--assignment ID` | Renders one named role in any state. Repeat it for more. A brief names each output that is not accepted yet. |
 | `--all` | Renders every role in wave order. |
-| `--output-dir DIR` | Writes one Markdown file per brief. It never replaces a file. |
+| `--output-dir DIR` | Writes one Markdown file per brief. It never replaces a file. It also names each brief that it did not save and the outputs that brief waits for. |
 | `status --json` | Prints the waves, the ready list and the notes as JSON. |
 | `status --strict` | Exits 1 when the plan has a note. |
 

@@ -266,6 +266,14 @@ def parse_inputs(values: list[str], plan: dict, accepted: list[str]) -> dict[str
     return inputs
 
 
+def still_waiting(status: dict) -> list[str]:
+    """Say why each remaining brief was not saved, so that nobody is sent to a missing file."""
+    accepted = set(status['accepted'])
+    return [f"Not saved: {shown(row['id'])} waits until you accept "
+            + ', '.join(shown(key) for key in row['depends_on'] if key not in accepted)
+            for wave in status['waves'] for row in wave if row['state'] == 'waiting']
+
+
 def select_briefs(plan: dict, status: dict, wanted: list[str], everything: bool) -> list[str]:
     ordered = [row['id'] for wave in status['waves'] for row in wave]
     if everything:
@@ -327,6 +335,9 @@ def run(args: argparse.Namespace) -> int:
     for path, text in targets:
         publish(path, text)
         print(path)
+    if not args.everything and not args.assignment:
+        for line in still_waiting(status):
+            print(line, file=sys.stderr)
     return 0
 
 
